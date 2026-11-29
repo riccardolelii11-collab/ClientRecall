@@ -136,6 +136,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { error, user: null, session: null };
       }
 
+      // Quando "Confirm email" è attivo in Supabase, un'email già registrata
+      // restituisce un oggetto user con identities vuoto anziché un errore esplicito.
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        return {
+          error: new Error('User already registered'),
+          user: null,
+          session: null,
+        };
+      }
+
       if (data.session) {
         setSession(data.session);
         setUser(data.user);

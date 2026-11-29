@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { AlertCircle, CheckCircle2, ArrowLeft } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ArrowLeft, Users, Clock } from 'lucide-react';
 import { useAuth } from '../../services/authContext';
 
 type AuthMode = 'login' | 'register' | 'forgot_password' | 'update_password';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const AuthScreen: React.FC = () => {
   const {
@@ -23,6 +25,7 @@ export const AuthScreen: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+  const [needsSupabaseEmailToggle, setNeedsSupabaseEmailToggle] = useState(false);
 
   useEffect(() => {
     if (isPasswordRecovery) {
@@ -34,6 +37,7 @@ export const AuthScreen: React.FC = () => {
     setMode(nextMode);
     setErrorMessage('');
     setSuccessMessage('');
+    setNeedsSupabaseEmailToggle(false);
   };
 
   const translateAuthError = (err: unknown): string => {
@@ -41,16 +45,20 @@ export const AuthScreen: React.FC = () => {
     const msg = raw.toLowerCase();
 
     if (msg.includes('invalid login credentials') || msg.includes('invalid credentials')) {
-      return 'Email o password non corretti. Controlla i dati e riprova.';
+      return 'Email o password non corretti. Controlla i dati inseriti e riprova.';
     }
     if (msg.includes('user already registered') || msg.includes('already exists')) {
-      return 'Esiste già un account con questa email. Prova ad accedere.';
+      return 'Esiste già un account registrato con questa email. Vai su Accedi per entrare.';
+    }
+    if (msg.includes('unable to validate email') || msg.includes('invalid email')) {
+      return 'L’indirizzo email inserito non è valido.';
     }
     if (msg.includes('password should be at least') || msg.includes('weak password')) {
       return 'La password deve contenere almeno 6 caratteri.';
     }
     if (msg.includes('email not confirmed')) {
-      return 'Devi confermare la tua email tramite il link ricevuto prima di poter accedere.';
+      setNeedsSupabaseEmailToggle(true);
+      return 'Questo account risulta in attesa di conferma email su Supabase.';
     }
     if (msg.includes('rate limit')) {
       return 'Troppi tentativi ravvicinati. Attendi qualche minuto prima di riprovare.';
@@ -66,10 +74,15 @@ export const AuthScreen: React.FC = () => {
     e.preventDefault();
     setErrorMessage('');
     setSuccessMessage('');
+    setNeedsSupabaseEmailToggle(false);
 
     if (mode === 'login') {
-      if (!email.trim() || !password) {
-        setErrorMessage('Inserisci email e password.');
+      if (!EMAIL_REGEX.test(email.trim())) {
+        setErrorMessage('Inserisci un indirizzo email valido.');
+        return;
+      }
+      if (!password) {
+        setErrorMessage('Inserisci la password.');
         return;
       }
 
@@ -88,7 +101,7 @@ export const AuthScreen: React.FC = () => {
         setErrorMessage('Inserisci il tuo nome.');
         return;
       }
-      if (!email.trim()) {
+      if (!EMAIL_REGEX.test(email.trim())) {
         setErrorMessage('Inserisci un indirizzo email valido.');
         return;
       }
@@ -110,10 +123,10 @@ export const AuthScreen: React.FC = () => {
         return;
       }
 
+      // Se Supabase ha "Confirm email" disattivato, `session` è subito presente e l'utente entra immediatamente.
+      // Se `session` è null, significa che su Supabase è ancora attiva l'opzione server-side "Confirm email".
       if (!session) {
-        setSuccessMessage(
-          'Registrazione completata! Controlla la tua casella email e clicca sul link di conferma per attivare l’account.'
-        );
+        setNeedsSupabaseEmailToggle(true);
         setPassword('');
         setConfirmPassword('');
       }
@@ -121,8 +134,8 @@ export const AuthScreen: React.FC = () => {
     }
 
     if (mode === 'forgot_password') {
-      if (!email.trim()) {
-        setErrorMessage('Inserisci l’indirizzo email del tuo account.');
+      if (!EMAIL_REGEX.test(email.trim())) {
+        setErrorMessage('Inserisci un indirizzo email valido.');
         return;
       }
 
@@ -134,7 +147,7 @@ export const AuthScreen: React.FC = () => {
         setErrorMessage(translateAuthError(error));
       } else {
         setSuccessMessage(
-          'Ti abbiamo inviato un’email con le istruzioni per reimpostare la password.'
+          'Se l’indirizzo è registrato, riceverai un’email con il link per reimpostare la password.'
         );
       }
       return;
@@ -157,7 +170,7 @@ export const AuthScreen: React.FC = () => {
       if (error) {
         setErrorMessage(translateAuthError(error));
       } else {
-        setSuccessMessage('Password aggiornata con successo.');
+        setSuccessMessage('Password aggiornata con successo. Ora puoi accedere.');
         clearPasswordRecovery();
         setMode('login');
       }
@@ -165,202 +178,280 @@ export const AuthScreen: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-4 sm:p-6">
-      <div className="w-full max-w-md space-y-6">
-        {/* Header wordmark */}
-        <div className="text-center space-y-1.5">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">ClientRecall</h1>
-          <p className="text-sm text-slate-500">
-            Gestione clienti e promemoria di ritorno per professionisti
-          </p>
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-4 sm:p-8">
+      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+        {/* Left: Brand & Core Capabilities */}
+        <div className="lg:col-span-6 space-y-6">
+          <div className="space-y-3">
+            <span className="text-sm font-bold tracking-tight text-teal-800 block">
+              ClientRecall
+            </span>
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-tight text-balance">
+              Non perdere di vista i tuoi clienti abituali.
+            </h1>
+            <p className="text-base text-slate-600 leading-relaxed max-w-lg">
+              Uno strumento essenziale e ordinato per tenere traccia dei tuoi clienti e ricontattarli
+              al momento giusto.
+            </p>
+          </div>
+
+          <div className="space-y-4 pt-2 border-t border-slate-200">
+            <div className="flex items-start gap-3.5">
+              <div className="w-9 h-9 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-teal-700 shrink-0 mt-0.5">
+                <Users className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  1. Rubrica Clienti Privata
+                </h2>
+                <p className="text-sm text-slate-600 mt-0.5 leading-relaxed">
+                  Aggiungi, modifica ed elimina i tuoi clienti con nome, cognome, telefono, servizio
+                  e data dell’ultimo appuntamento, salvati sul tuo account personale.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-3.5">
+              <div className="w-9 h-9 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-teal-700 shrink-0 mt-0.5">
+                <Clock className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  2. Ricontatto Costante dei Clienti
+                </h2>
+                <p className="text-sm text-slate-600 mt-0.5 leading-relaxed">
+                  Individua subito chi non torna da più tempo rispetto alla propria frequenza
+                  abituale e prepara un messaggio personalizzato da modificare e copiare.
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* Auth Card */}
-        <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6">
-          {(mode === 'login' || mode === 'register') && (
-            <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-lg">
-              <button
-                type="button"
-                onClick={() => switchMode('login')}
-                className={`py-2 text-sm font-medium rounded-md transition-colors ${
-                  mode === 'login'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Accedi
-              </button>
-              <button
-                type="button"
-                onClick={() => switchMode('register')}
-                className={`py-2 text-sm font-medium rounded-md transition-colors ${
-                  mode === 'register'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Registrati
-              </button>
-            </div>
-          )}
-
-          {mode === 'forgot_password' && (
-            <div className="space-y-1">
-              <button
-                type="button"
-                onClick={() => switchMode('login')}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 mb-2"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Torna all’accesso</span>
-              </button>
-              <h2 className="text-lg font-semibold text-slate-900">Recupera password</h2>
-              <p className="text-xs text-slate-500">
-                Inserisci la tua email per ricevere il link di ripristino.
-              </p>
-            </div>
-          )}
-
-          {mode === 'update_password' && (
-            <div className="space-y-1">
-              <h2 className="text-lg font-semibold text-slate-900">Imposta nuova password</h2>
-              <p className="text-xs text-slate-500">
-                Scegli una nuova password di almeno 6 caratteri per il tuo account.
-              </p>
-            </div>
-          )}
-
-          {errorMessage && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg flex items-start gap-2.5 text-xs text-rose-800">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          {successMessage && (
-            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg flex items-start gap-2.5 text-xs text-emerald-800">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              <span>{successMessage}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {mode === 'register' && (
-              <div>
-                <label
-                  htmlFor="auth-name"
-                  className="block text-xs font-medium text-slate-700 mb-1.5"
+        {/* Right: Auth Card */}
+        <div className="lg:col-span-6 w-full max-w-md mx-auto lg:ml-auto">
+          <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6">
+            {(mode === 'login' || mode === 'register') && (
+              <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className={`py-2 text-sm font-medium rounded-md transition-colors cursor-pointer ${
+                    mode === 'login'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
                 >
-                  Nome
-                </label>
-                <input
-                  id="auth-name"
-                  type="text"
-                  required
-                  autoComplete="name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Es. Marco Rossi"
-                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
-                />
+                  Accedi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchMode('register')}
+                  className={`py-2 text-sm font-medium rounded-md transition-colors cursor-pointer ${
+                    mode === 'register'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Registrati
+                </button>
               </div>
             )}
 
-            {mode !== 'update_password' && (
-              <div>
-                <label
-                  htmlFor="auth-email"
-                  className="block text-xs font-medium text-slate-700 mb-1.5"
+            {mode === 'forgot_password' && (
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 mb-2 cursor-pointer"
                 >
-                  Email
-                </label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="nome@studio.it"
-                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
-                />
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Torna all’accesso</span>
+                </button>
+                <h2 className="text-lg font-semibold text-slate-900">Recupera password</h2>
+                <p className="text-xs text-slate-500">
+                  Inserisci la tua email per ricevere il link di ripristino.
+                </p>
               </div>
             )}
 
-            {mode !== 'forgot_password' && (
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
+            {mode === 'update_password' && (
+              <div className="space-y-1">
+                <h2 className="text-lg font-semibold text-slate-900">Imposta nuova password</h2>
+                <p className="text-xs text-slate-500">
+                  Scegli una nuova password di almeno 6 caratteri per il tuo account.
+                </p>
+              </div>
+            )}
+
+            {errorMessage && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg flex items-start gap-2.5 text-xs text-rose-800 leading-relaxed">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
+
+            {needsSupabaseEmailToggle && (
+              <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-lg space-y-1.5 text-xs text-amber-950 leading-relaxed">
+                <p className="font-semibold">
+                  Disattiva la conferma email su Supabase per entrare subito:
+                </p>
+                <p>
+                  Nel tuo progetto Supabase vai su{' '}
+                  <strong>Authentication → Providers → Email</strong>, disattiva{' '}
+                  <strong>Confirm email</strong> e clicca <strong>Save</strong>. Poi riprova ad
+                  accedere o registrarti con una nuova email.
+                </p>
+              </div>
+            )}
+
+            {successMessage && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg flex items-start gap-2.5 text-xs text-emerald-800 leading-relaxed">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <span>{successMessage}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {mode === 'register' && (
+                <div>
                   <label
-                    htmlFor="auth-password"
-                    className="block text-xs font-medium text-slate-700"
+                    htmlFor="auth-name"
+                    className="block text-xs font-medium text-slate-700 mb-1.5"
                   >
-                    {mode === 'update_password' ? 'Nuova password' : 'Password'}
+                    Nome
                   </label>
-                  {mode === 'login' && (
-                    <button
-                      type="button"
-                      onClick={() => switchMode('forgot_password')}
-                      className="text-xs text-teal-700 hover:text-teal-800 font-medium"
-                    >
-                      Password dimenticata?
-                    </button>
-                  )}
+                  <input
+                    id="auth-name"
+                    type="text"
+                    required
+                    autoComplete="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Es. Marco Rossi"
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
+                  />
                 </div>
-                <input
-                  id="auth-password"
-                  type="password"
-                  required
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
-                />
-              </div>
-            )}
+              )}
 
-            {(mode === 'register' || mode === 'update_password') && (
-              <div>
-                <label
-                  htmlFor="auth-confirm-password"
-                  className="block text-xs font-medium text-slate-700 mb-1.5"
+              {mode !== 'update_password' && (
+                <div>
+                  <label
+                    htmlFor="auth-email"
+                    className="block text-xs font-medium text-slate-700 mb-1.5"
+                  >
+                    Email
+                  </label>
+                  <input
+                    id="auth-email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="nome@studio.it"
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {mode !== 'forgot_password' && (
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="auth-password"
+                      className="block text-xs font-medium text-slate-700"
+                    >
+                      {mode === 'update_password' ? 'Nuova password' : 'Password'}
+                    </label>
+                    {mode === 'login' && (
+                      <button
+                        type="button"
+                        onClick={() => switchMode('forgot_password')}
+                        className="text-xs text-teal-700 hover:text-teal-800 font-medium cursor-pointer"
+                      >
+                        Password dimenticata?
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="auth-password"
+                    type="password"
+                    required
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {(mode === 'register' || mode === 'update_password') && (
+                <div>
+                  <label
+                    htmlFor="auth-confirm-password"
+                    className="block text-xs font-medium text-slate-700 mb-1.5"
+                  >
+                    Conferma password
+                  </label>
+                  <input
+                    id="auth-confirm-password"
+                    type="password"
+                    required
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+              >
+                {isSubmitting
+                  ? 'Attendere...'
+                  : mode === 'login'
+                  ? 'Accedi'
+                  : mode === 'register'
+                  ? 'Crea account'
+                  : mode === 'forgot_password'
+                  ? 'Invia link di recupero'
+                  : 'Salva nuova password'}
+              </button>
+            </form>
+
+            {mode === 'login' && (
+              <p className="text-center text-xs text-slate-500">
+                Non hai ancora un account?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchMode('register')}
+                  className="text-teal-700 hover:text-teal-800 font-semibold cursor-pointer"
                 >
-                  Conferma password
-                </label>
-                <input
-                  id="auth-confirm-password"
-                  type="password"
-                  required
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
-                />
-              </div>
+                  Registrati
+                </button>
+              </p>
             )}
 
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
-            >
-              {isSubmitting
-                ? 'Attendere...'
-                : mode === 'login'
-                ? 'Accedi'
-                : mode === 'register'
-                ? 'Crea account'
-                : mode === 'forgot_password'
-                ? 'Invia link di recupero'
-                : 'Salva nuova password'}
-            </button>
-          </form>
+            {mode === 'register' && (
+              <p className="text-center text-xs text-slate-500">
+                Hai già un account?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="text-teal-700 hover:text-teal-800 font-semibold cursor-pointer"
+                >
+                  Accedi
+                </button>
+              </p>
+            )}
+          </div>
         </div>
-
-        <p className="text-center text-xs text-slate-400">
-          Ogni account ha i propri dati privati protetti tramite Supabase RLS.
-        </p>
       </div>
     </div>
   );
