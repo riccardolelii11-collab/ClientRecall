@@ -1,6 +1,10 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User, Session, AuthError } from '@supabase/supabase-js';
-import { getSupabase, getSupabaseConfigStatus } from './supabaseClient';
+import {
+  ensureSupabaseConfigLoaded,
+  getSupabase,
+  getSupabaseConfigStatus,
+} from './supabaseClient';
 
 interface AuthContextType {
   user: User | null;
@@ -26,50 +30,59 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isConfigured, setIsConfigured] = useState<boolean>(
+    getSupabaseConfigStatus().isConfigured
+  );
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(false);
-
-  const { isConfigured } = getSupabaseConfigStatus();
 
   useEffect(() => {
     let mounted = true;
-    const client = getSupabase();
+    let unsubscribe: (() => void) | undefined;
 
-    if (!client) {
-      setUser(null);
-      setSession(null);
-      setIsLoading(false);
-      return;
-    }
+    async function init() {
+      const configured = await ensureSupabaseConfigLoaded();
+      if (!mounted) return;
+      setIsConfigured(configured);
 
-    // Ripristino sessione al caricamento/aggiornamento della pagina
-    client.auth.getSession().then(({ data: { session: initialSession }, error }) => {
+      const client = getSupabase();
+      if (!client) {
+        setUser(null);
+        setSession(null);
+        setIsLoading(false);
+        return;
+      }
+
+      const { data, error } = await client.auth.getSession();
       if (!mounted) return;
       if (error) {
         console.warn('Errore recupero sessione Supabase:', error.message);
       }
-      setSession(initialSession ?? null);
-      setUser(initialSession?.user ?? null);
+      setSession(data.session ?? null);
+      setUser(data.session?.user ?? null);
       setIsLoading(false);
-    });
 
-    // Ascolto cambi di stato auth reali (login, logout, refresh, password recovery)
-    const {
-      data: { subscription },
-    } = client.auth.onAuthStateChange((event, currentSession) => {
-      if (!mounted) return;
-      if (event === 'PASSWORD_RECOVERY') {
-        setIsPasswordRecovery(true);
-      }
-      setSession(currentSession ?? null);
-      setUser(currentSession?.user ?? null);
-      setIsLoading(false);
-    });
+      const {
+        data: { subscription },
+      } = client.auth.onAuthStateChange((event, currentSession) => {
+        if (!mounted) return;
+        if (event === 'PASSWORD_RECOVERY') {
+          setIsPasswordRecovery(true);
+        }
+        setSession(currentSession ?? null);
+        setUser(currentSession?.user ?? null);
+        setIsLoading(false);
+      });
+
+      unsubscribe = () => subscription.unsubscribe();
+    }
+
+    init();
 
     return () => {
       mounted = false;
-      subscription.unsubscribe();
+      if (unsubscribe) unsubscribe();
     };
-  }, [isConfigured]);
+  }, []);
 
   const signIn = async (email: string, password: string) => {
     const client = getSupabase();

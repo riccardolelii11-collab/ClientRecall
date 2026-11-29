@@ -17,6 +17,28 @@ async function startServer() {
     res.json({ status: 'ok', service: 'ClientRecall' });
   });
 
+  // Espone esclusivamente le variabili pubbliche di configurazione Supabase (mai chiavi segrete)
+  app.get('/api/public-config', (_req, res) => {
+    dotenv.config({ override: true });
+    const supabaseUrl = (
+      process.env.VITE_SUPABASE_URL ||
+      process.env.SUPABASE_URL ||
+      ''
+    ).trim();
+    const supabaseKey = (
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_PUBLISHABLE_KEY ||
+      ''
+    ).trim();
+
+    res.json({
+      supabaseUrl,
+      supabaseKey,
+    });
+  });
+
   if (process.env.NODE_ENV === 'production') {
     app.use(express.static(path.resolve(__dirname, 'dist')));
     app.get('*', (_req, res) => {

@@ -34,11 +34,11 @@ export const SupabaseSetupNotice: React.FC = () => {
           <div className="text-xs text-amber-950 space-y-1 leading-relaxed">
             <p className="font-semibold">Variabili d’ambiente mancanti</p>
             <p>
-              Imposta <code className="font-mono font-medium">VITE_SUPABASE_URL</code> e{' '}
+              Su <strong>Coolify</strong> (o nel file <code className="font-mono">.env</code>), aggiungi{' '}
+              <code className="font-mono font-medium">VITE_SUPABASE_URL</code> e{' '}
               <code className="font-mono font-medium">VITE_SUPABASE_ANON_KEY</code> (oppure{' '}
-              <code className="font-mono font-medium">VITE_SUPABASE_PUBLISHABLE_KEY</code>) nel file{' '}
-              <code className="font-mono">.env</code> o nei Secrets dell’ambiente di esecuzione, poi
-              riavvia o ricarica l’applicazione.
+              <code className="font-mono font-medium">VITE_SUPABASE_PUBLISHABLE_KEY</code>) nella sezione{' '}
+              <strong>Environment Variables</strong> e riesegui il <strong>Deploy</strong>.
             </p>
           </div>
         </div>
@@ -83,6 +83,16 @@ VITE_SUPABASE_ANON_KEY="la-tua-chiave-pubblica-anon"`}
           <pre className="p-3.5 bg-slate-900 text-slate-100 rounded-lg text-[11px] font-mono overflow-x-auto max-h-56 leading-relaxed">
             {SUPABASE_CLIENTS_SCHEMA_SQL}
           </pre>
+        </div>
+
+        <div className="pt-2 flex justify-end">
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
+          >
+            Ricarica pagina
+          </button>
         </div>
       </div>
     </div>
