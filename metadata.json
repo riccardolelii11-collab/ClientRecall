@@ -1,6 +1,6 @@
 {
   "name": "ClientRecall",
-  "description": "Software moderno per piccoli professionisti e attività indipendenti per gestire i clienti e ricontattarli con messaggi AI personalizzati.",
+  "description": "Gestione clienti e individuazione dei clienti da ricontattare con messaggi personalizzati.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

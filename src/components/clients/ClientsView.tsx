@@ -1,343 +1,274 @@
 import React, { useState, useMemo } from 'react';
-import {
-  Search,
-  Plus,
-  Sparkles,
-  Edit,
-  Trash2,
-  MessageCircle,
-  Mail,
-  Smartphone,
-  PhoneCall,
-  Filter,
-  Eye,
-  CalendarPlus,
-  CalendarCheck2,
-} from 'lucide-react';
-import { Client, RecallChannel, ClientRecallAnalysis } from '../../types';
+import { Search, Pencil, Trash2, Plus, Database, Copy, Check, RefreshCw } from 'lucide-react';
+import { Client, ClientInput } from '../../types';
+import { diffDays, formatDateIT, getLocalTodayString } from '../../services/recallEngine';
+import { SUPABASE_CLIENTS_SCHEMA_SQL } from '../../services/supabaseDataService';
 import { ClientModal } from './ClientModal';
-import { ClientDetailDrawer } from './ClientDetailDrawer';
+import { DeleteConfirmModal } from './DeleteConfirmModal';
 
 interface ClientsViewProps {
   clients: Client[];
-  analyses: ClientRecallAnalysis[];
-  onSelectClientForRecall: (client: Client) => void;
-  onSaveClient: (clientData: Omit<Client, 'id' | 'createdAt'>, existingId?: string) => void;
-  onDeleteClient: (id: string) => void;
-  isNewClientModalOpen: boolean;
-  setIsNewClientModalOpen: (open: boolean) => void;
-  onOpenCreateAppointmentModal: (client: Client) => void;
+  isLoading: boolean;
+  schemaMissing: boolean;
+  loadError: string | null;
+  onRetryLoad: () => void;
+  onCreateClient: (input: ClientInput) => Promise<void>;
+  onUpdateClient: (clientId: string, input: ClientInput) => Promise<void>;
+  onDeleteClient: (clientId: string) => Promise<void>;
+  isCreateModalOpen: boolean;
+  setIsCreateModalOpen: (open: boolean) => void;
 }
 
 export const ClientsView: React.FC<ClientsViewProps> = ({
   clients,
-  analyses,
-  onSelectClientForRecall,
-  onSaveClient,
+  isLoading,
+  schemaMissing,
+  loadError,
+  onRetryLoad,
+  onCreateClient,
+  onUpdateClient,
   onDeleteClient,
-  isNewClientModalOpen,
-  setIsNewClientModalOpen,
-  onOpenCreateAppointmentModal,
+  isCreateModalOpen,
+  setIsCreateModalOpen,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'due' | 'future' | 'ok'>('all');
   const [editingClient, setEditingClient] = useState<Client | null>(null);
-  const [detailClient, setDetailClient] = useState<Client | null>(null);
+  const [deletingClient, setDeletingClient] = useState<Client | null>(null);
+  const [copiedSql, setCopiedSql] = useState(false);
 
-  const analysisMap = useMemo(() => {
-    const map = new Map<string, ClientRecallAnalysis>();
-    analyses.forEach((a) => map.set(a.clientId, a));
-    return map;
-  }, [analyses]);
+  const today = getLocalTodayString();
 
-  const getChannelBadge = (channel: RecallChannel) => {
-    switch (channel) {
-      case 'whatsapp':
-        return (
-          <span className="inline-flex items-center gap-1.5 text-xs text-emerald-800 font-medium">
-            <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
-            <span>WhatsApp</span>
-          </span>
-        );
-      case 'email':
-        return (
-          <span className="inline-flex items-center gap-1.5 text-xs text-teal-800 font-medium">
-            <Mail className="w-3.5 h-3.5 text-teal-600" />
-            <span>Email</span>
-          </span>
-        );
-      case 'sms':
-        return (
-          <span className="inline-flex items-center gap-1.5 text-xs text-amber-800 font-medium">
-            <Smartphone className="w-3.5 h-3.5 text-amber-600" />
-            <span>SMS</span>
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center gap-1.5 text-xs text-teal-900 font-medium">
-            <PhoneCall className="w-3.5 h-3.5 text-teal-700" />
-            <span className="capitalize">{channel}</span>
-          </span>
-        );
+  const filteredClients = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return clients;
+    return clients.filter((c) => {
+      const fullName = `${c.firstName} ${c.lastName}`.toLowerCase();
+      return (
+        fullName.includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        c.service.toLowerCase().includes(q)
+      );
+    });
+  }, [clients, searchQuery]);
+
+  const handleSaveModal = async (input: ClientInput, existingId?: string) => {
+    if (existingId) {
+      await onUpdateClient(existingId, input);
+    } else {
+      await onCreateClient(input);
     }
   };
 
-  const filteredClients = useMemo(() => {
-    return clients.filter((client) => {
-      const matchesSearch =
-        client.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (client.lastService && client.lastService.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (client.phone && client.phone.includes(searchQuery));
+  const handleCopySql = async () => {
+    try {
+      await navigator.clipboard.writeText(SUPABASE_CLIENTS_SCHEMA_SQL);
+      setCopiedSql(true);
+      setTimeout(() => setCopiedSql(false), 2500);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
 
-      if (!matchesSearch) return false;
-
-      const analysis = analysisMap.get(client.id);
-
-      if (statusFilter === 'all') return true;
-      if (statusFilter === 'due') return analysis?.isRecallDue;
-      if (statusFilter === 'future') return analysis?.hasFutureAppointment;
-      if (statusFilter === 'ok') return !analysis?.isRecallDue && !analysis?.hasFutureAppointment;
-      return true;
-    });
-  }, [clients, searchQuery, statusFilter, analysisMap]);
-
-  return (
-    <div className="space-y-6 max-w-6xl mx-auto">
-      {/* Top Banner */}
-      <div className="bg-white rounded-3xl border border-teal-900/10 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <CalendarCheck2 className="w-4 h-4 text-teal-700" />
-            <span className="text-xs font-bold uppercase tracking-wider text-teal-800">
-              Rubrica Personale
-            </span>
+  if (schemaMissing) {
+    return (
+      <div className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-5">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-teal-700 text-xs font-semibold">
+            <Database className="w-4 h-4" />
+            <span>Configurazione tabella Supabase</span>
           </div>
-          <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight mt-1">
-            Gestione Clienti
+          <h2 className="text-lg font-semibold text-slate-900">
+            Crea la tabella <code className="font-mono">clients</code> nel tuo progetto Supabase
           </h2>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Ogni cliente appartiene al tuo account ed è protetto da Row Level Security (RLS).
+          <p className="text-sm text-slate-600 leading-relaxed">
+            L’autenticazione è attiva, ma la tabella <code className="font-mono">public.clients</code>{' '}
+            non è ancora presente. Esegui questo script nel tuo{' '}
+            <strong>Supabase SQL Editor</strong> per creare la tabella e le policy Row Level Security
+            (RLS).
           </p>
         </div>
 
-        <button
-          onClick={() => setIsNewClientModalOpen(true)}
-          className="flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-xl transition-all shadow-xs self-start sm:self-auto active:scale-[0.98]"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Aggiungi Cliente</span>
-        </button>
-      </div>
+        <div className="space-y-2">
+          <div className="flex items-center justify-end">
+            <button
+              type="button"
+              onClick={handleCopySql}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              {copiedSql ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Copiato</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copia SQL</span>
+                </>
+              )}
+            </button>
+          </div>
+          <pre className="p-4 bg-slate-900 text-slate-100 rounded-lg text-xs font-mono overflow-x-auto max-h-72 leading-relaxed">
+            {SUPABASE_CLIENTS_SCHEMA_SQL}
+          </pre>
+        </div>
 
-      {/* Search and Segmented Filter Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={onRetryLoad}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
+          >
+            <RefreshCw className="w-4 h-4" />
+            <span>Verifica nuovamente</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-5">
+      {/* Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-sm">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cerca per nome, servizio, telefono..."
-            className="w-full pl-9 pr-4 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+            placeholder="Cerca per nome, telefono o servizio..."
+            className="w-full pl-9 pr-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
           />
         </div>
 
-        {/* Filter Tabs */}
-        <div className="flex items-center gap-1 overflow-x-auto p-1 bg-slate-100/80 rounded-xl">
-          <button
-            onClick={() => setStatusFilter('all')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-all ${
-              statusFilter === 'all'
-                ? 'bg-white text-teal-950 shadow-2xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Tutti ({clients.length})
-          </button>
-          <button
-            onClick={() => setStatusFilter('due')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-all ${
-              statusFilter === 'due'
-                ? 'bg-white text-amber-700 shadow-2xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Da Ricontattare ({analyses.filter((a) => a.isRecallDue).length})
-          </button>
-          <button
-            onClick={() => setStatusFilter('future')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-all ${
-              statusFilter === 'future'
-                ? 'bg-white text-teal-900 shadow-2xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Con Appuntamento Futuro ({analyses.filter((a) => a.hasFutureAppointment).length})
-          </button>
-          <button
-            onClick={() => setStatusFilter('ok')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-all ${
-              statusFilter === 'ok'
-                ? 'bg-white text-slate-900 shadow-2xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            In Regola
-          </button>
-        </div>
+        <p className="text-xs text-slate-500 font-mono tabular-nums">
+          {filteredClients.length} {filteredClients.length === 1 ? 'cliente' : 'clienti'}
+        </p>
       </div>
 
-      {/* Table */}
-      <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
-        {filteredClients.length === 0 ? (
-          <div className="p-16 text-center space-y-3">
-            <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto text-slate-400">
-              <Filter className="w-5 h-5" />
+      {loadError && (
+        <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between gap-4 text-sm text-rose-800">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={onRetryLoad}
+            className="px-3 py-1.5 text-xs font-semibold text-rose-800 bg-white border border-rose-200 rounded-lg hover:bg-rose-100/50 whitespace-nowrap cursor-pointer"
+          >
+            Riprova
+          </button>
+        </div>
+      )}
+
+      {/* Main Content */}
+      {isLoading ? (
+        <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
+          {[1, 2, 3, 4].map((row) => (
+            <div key={row} className="px-5 py-4 flex items-center justify-between gap-4 animate-pulse">
+              <div className="space-y-2 flex-1">
+                <div className="h-4 bg-slate-200 rounded w-40" />
+                <div className="h-3 bg-slate-100 rounded w-28" />
+              </div>
+              <div className="h-4 bg-slate-100 rounded w-24 hidden sm:block" />
+              <div className="h-4 bg-slate-100 rounded w-24" />
             </div>
-            <p className="text-sm font-semibold text-slate-800">Nessun cliente trovato</p>
-            <p className="text-xs text-slate-400 max-w-xs mx-auto">
-              Nessun contatto corrisponde ai filtri impostati.
-            </p>
+          ))}
+        </div>
+      ) : clients.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">
+          <h2 className="text-base font-semibold text-slate-900">Nessun cliente salvato</h2>
+          <p className="text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+            Aggiungi il primo cliente inserendo nome, cognome, telefono, servizio svolto, data
+            dell’ultimo appuntamento e frequenza abituale.
+          </p>
+          <div className="pt-2">
             <button
-              onClick={() => {
-                setSearchQuery('');
-                setStatusFilter('all');
-              }}
-              className="text-xs font-semibold text-teal-700 hover:underline pt-1"
+              type="button"
+              onClick={() => setIsCreateModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
             >
-              Azzera filtri
+              <Plus className="w-4 h-4" />
+              <span>Aggiungi il primo cliente</span>
             </button>
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+        </div>
+      ) : filteredClients.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
+          <p className="text-sm font-medium text-slate-900">Nessun risultato trovato</p>
+          <p className="text-xs text-slate-500">
+            Prova a cercare con un altro nome, numero di telefono o servizio.
+          </p>
+          <button
+            type="button"
+            onClick={() => setSearchQuery('')}
+            className="text-xs font-medium text-teal-700 hover:underline pt-1 cursor-pointer"
+          >
+            Mostra tutti i clienti
+          </button>
+        </div>
+      ) : (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-100 bg-slate-50/50 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                  <th className="py-3.5 px-5">Cliente</th>
-                  <th className="py-3.5 px-4 hidden md:table-cell">Servizio Abituale</th>
-                  <th className="py-3.5 px-4">Ultimo Appuntamento</th>
-                  <th className="py-3.5 px-4 hidden sm:table-cell">Canale Preferito</th>
-                  <th className="py-3.5 px-4">Stato Recall</th>
-                  <th className="py-3.5 px-5 text-right">Azioni</th>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                  <th className="py-3 px-5">Cliente</th>
+                  <th className="py-3 px-4">Telefono</th>
+                  <th className="py-3 px-4">Servizio</th>
+                  <th className="py-3 px-4">Ultimo appuntamento</th>
+                  <th className="py-3 px-4">Frequenza abituale</th>
+                  <th className="py-3 px-5 text-right">Azioni</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-200 text-sm">
                 {filteredClients.map((client) => {
-                  const analysis = analysisMap.get(client.id);
+                  const daysAgo = Math.max(0, diffDays(today, client.lastAppointmentDate));
+                  const isOverdue = daysAgo > client.usualFrequencyDays;
 
                   return (
-                    <tr
-                      key={client.id}
-                      className="hover:bg-teal-50/20 transition-colors group cursor-pointer"
-                      onClick={() => setDetailClient(client)}
-                    >
-                      {/* Name & Phone */}
-                      <td className="py-4 px-5">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-xl bg-teal-50 border border-teal-200/50 flex items-center justify-center text-teal-800 font-bold text-xs shrink-0 group-hover:bg-teal-100 transition-colors">
-                            {client.name
-                              .split(' ')
-                              .map((n) => n[0])
-                              .join('')
-                              .slice(0, 2)}
-                          </div>
-                          <div>
-                            <p className="font-bold text-slate-900 group-hover:text-teal-900 transition-colors">
-                              {client.name}
-                            </p>
-                            <p className="text-slate-400 text-[11px] font-mono mt-0.5">
-                              {client.phone || client.email || 'Nessun recapito'}
-                            </p>
-                          </div>
+                    <tr key={client.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3.5 px-5 font-medium text-slate-900 whitespace-nowrap">
+                        {client.firstName} {client.lastName}
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-600 font-mono tabular-nums text-xs whitespace-nowrap">
+                        {client.phone || '—'}
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-700">{client.service}</td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <div className="text-slate-900 font-mono tabular-nums text-xs">
+                          {formatDateIT(client.lastAppointmentDate)}
+                        </div>
+                        <div
+                          className={`text-xs font-mono tabular-nums ${
+                            isOverdue ? 'text-amber-700 font-medium' : 'text-slate-500'
+                          }`}
+                        >
+                          {daysAgo === 0 ? 'Oggi' : `${daysAgo} gg fa`}
                         </div>
                       </td>
-
-                      {/* Service */}
-                      <td className="py-4 px-4 hidden md:table-cell max-w-xs">
-                        <p className="text-slate-800 font-medium truncate">{client.lastService}</p>
-                        {client.notes && (
-                          <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                            {client.notes}
-                          </p>
-                        )}
+                      <td className="py-3.5 px-4 text-slate-600 font-mono tabular-nums text-xs whitespace-nowrap">
+                        Ogni {client.usualFrequencyDays} gg
                       </td>
-
-                      {/* Last Appointment */}
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        <p className="font-semibold text-slate-800 font-mono tabular-nums">
-                          {client.lastContactDate || 'Non specificata'}
-                        </p>
-                        {analysis && (
-                          <p className="text-[11px] text-slate-400 mt-0.5">
-                            {analysis.daysSinceLast} gg fa · {analysis.estimatedFrequencyDays} gg stima
-                          </p>
-                        )}
-                      </td>
-
-                      {/* Channel */}
-                      <td className="py-4 px-4 hidden sm:table-cell whitespace-nowrap">
-                        {getChannelBadge(client.preferredChannel)}
-                      </td>
-
-                      {/* Status */}
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        {analysis?.hasFutureAppointment ? (
-                          <span className="text-[11px] font-semibold text-teal-900 bg-teal-50 border border-teal-200/60 px-2.5 py-0.5 rounded-full">
-                            Prenotato ({analysis.nextFutureAppointmentDate})
-                          </span>
-                        ) : analysis?.isRecallDue ? (
-                          <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/60 px-2.5 py-0.5 rounded-full">
-                            Da ricontattare (+{analysis.overdueDays} gg)
-                          </span>
-                        ) : (
-                          <span className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200/60 px-2.5 py-0.5 rounded-full">
-                            In regola
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Actions */}
-                      <td
-                        className="py-4 px-5 text-right whitespace-nowrap"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="flex items-center justify-end gap-1.5">
+                      <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
                           <button
-                            onClick={() => onOpenCreateAppointmentModal(client)}
-                            className="p-1.5 text-slate-400 hover:text-teal-800 hover:bg-teal-50 rounded-lg transition-colors"
-                            title="Nuovo appuntamento per questo cliente"
-                          >
-                            <CalendarPlus className="w-3.5 h-3.5" />
-                          </button>
-
-                          <button
-                            onClick={() => onSelectClientForRecall(client)}
-                            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-xl transition-all shadow-2xs"
-                            title="Prepara messaggio recall"
-                          >
-                            <Sparkles className="w-3.5 h-3.5 text-teal-200" />
-                            <span className="hidden sm:inline">Messaggio</span>
-                          </button>
-
-                          <button
+                            type="button"
                             onClick={() => setEditingClient(client)}
-                            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
-                            title="Modifica scheda cliente"
+                            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                            aria-label={`Modifica ${client.firstName} ${client.lastName}`}
+                            title="Modifica"
                           >
-                            <Edit className="w-3.5 h-3.5" />
+                            <Pencil className="w-4 h-4" />
                           </button>
-
                           <button
-                            onClick={() => {
-                              if (confirm(`Sei sicuro di voler eliminare ${client.name}?`)) {
-                                onDeleteClient(client.id);
-                              }
-                            }}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                            title="Elimina cliente"
+                            type="button"
+                            onClick={() => setDeletingClient(client)}
+                            className="p-2 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                            aria-label={`Elimina ${client.firstName} ${client.lastName}`}
+                            title="Elimina"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </td>
@@ -347,37 +278,74 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
               </tbody>
             </table>
           </div>
-        )}
-      </div>
 
-      {/* Detail Drawer */}
-      <ClientDetailDrawer
-        client={detailClient}
-        isOpen={detailClient !== null}
-        onClose={() => setDetailClient(null)}
-        onTriggerRecall={(c) => {
-          setDetailClient(null);
-          onSelectClientForRecall(c);
-        }}
-        onEditClient={(c) => {
-          setDetailClient(null);
-          setEditingClient(c);
-        }}
-        onCreateReminder={(c) => {
-          setDetailClient(null);
-          onOpenCreateAppointmentModal(c);
-        }}
-      />
+          {/* Mobile Card List */}
+          <div className="md:hidden divide-y divide-slate-200">
+            {filteredClients.map((client) => {
+              const daysAgo = Math.max(0, diffDays(today, client.lastAppointmentDate));
+              const isOverdue = daysAgo > client.usualFrequencyDays;
 
-      {/* Edit / Add Modal */}
+              return (
+                <div key={client.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">
+                        {client.firstName} {client.lastName}
+                      </p>
+                      <p className="text-xs text-slate-600 mt-0.5">{client.service}</p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setEditingClient(client)}
+                        className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+                        aria-label={`Modifica ${client.firstName} ${client.lastName}`}
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingClient(client)}
+                        className="p-2 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg"
+                        aria-label={`Elimina ${client.firstName} ${client.lastName}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 font-mono tabular-nums">
+                    <span>{client.phone || 'Nessun telefono'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Ultimo: {formatDateIT(client.lastAppointmentDate)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className={isOverdue ? 'text-amber-700 font-medium' : ''}>
+                      {daysAgo} gg fa (ogni {client.usualFrequencyDays} gg)
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Create / Edit Modal */}
       <ClientModal
-        isOpen={isNewClientModalOpen || editingClient !== null}
+        isOpen={isCreateModalOpen || editingClient !== null}
         onClose={() => {
-          setIsNewClientModalOpen(false);
+          setIsCreateModalOpen(false);
           setEditingClient(null);
         }}
-        onSave={onSaveClient}
+        onSave={handleSaveModal}
         clientToEdit={editingClient}
+      />
+
+      {/* Delete Confirmation Modal */}
+      <DeleteConfirmModal
+        client={deletingClient}
+        onClose={() => setDeletingClient(null)}
+        onConfirm={onDeleteClient}
       />
     </div>
   );

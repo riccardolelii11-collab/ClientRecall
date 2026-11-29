@@ -1,322 +1,337 @@
-import React, { useState, useMemo } from 'react';
-import {
-  AlertCircle,
-  Sparkles,
-  Calendar,
-  Clock,
-  CheckCircle2,
-  CalendarCheck2,
-  ArrowRight,
-  Filter,
-  Search,
-  MessageCircle,
-  Mail,
-  Smartphone,
-  PhoneCall,
-  CalendarPlus,
-  Info,
-} from 'lucide-react';
-import { ClientRecallAnalysis, Client, RecallChannel } from '../../types';
+import React, { useState, useEffect } from 'react';
+import { Copy, Check, MessageSquare, RotateCcw, X } from 'lucide-react';
+import { Client, MessageStyle, RecallCandidate } from '../../types';
+import { buildPersonalizedMessage, formatDateIT } from '../../services/recallEngine';
 
 interface RecallsViewProps {
-  analyses: ClientRecallAnalysis[];
-  onSelectClientForRecall: (client: Client) => void;
-  onOpenAppointmentModal: (client: Client) => void;
-  onOpenClientDrawer: (client: Client) => void;
+  clients: Client[];
+  candidates: RecallCandidate[];
+  isLoading: boolean;
+  userName?: string;
+  onGoToClients: () => void;
+  onShowToast: (title: string, message?: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-export const RecallsView: React.FC<RecallsViewProps> = ({
-  analyses,
-  onSelectClientForRecall,
-  onOpenAppointmentModal,
-  onOpenClientDrawer,
-}) => {
-  const [filterType, setFilterType] = useState<'all_due' | 'urgent' | 'provisional' | 'all'>(
-    'all_due'
-  );
-  const [searchQuery, setSearchQuery] = useState('');
+const STYLE_LABELS: { id: MessageStyle; label: string }[] = [
+  { id: 'cordiale', label: 'Cordiale' },
+  { id: 'breve', label: 'Breve' },
+  { id: 'diretto', label: 'Diretto' },
+];
 
-  const getChannelBadge = (channel: RecallChannel) => {
-    switch (channel) {
-      case 'whatsapp':
-        return (
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/60 px-2 py-0.5 rounded-md">
-            <MessageCircle className="w-3 h-3 text-emerald-600" />
-            <span>WhatsApp</span>
-          </span>
-        );
-      case 'email':
-        return (
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-800 bg-teal-50 border border-teal-200/60 px-2 py-0.5 rounded-md">
-            <Mail className="w-3 h-3 text-teal-600" />
-            <span>Email</span>
-          </span>
-        );
-      case 'sms':
-        return (
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200/60 px-2 py-0.5 rounded-md">
-            <Smartphone className="w-3 h-3 text-amber-600" />
-            <span>SMS</span>
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
-            <PhoneCall className="w-3 h-3 text-slate-500" />
-            <span className="capitalize">{channel}</span>
-          </span>
-        );
+export const RecallsView: React.FC<RecallsViewProps> = ({
+  clients,
+  candidates,
+  isLoading,
+  userName,
+  onGoToClients,
+  onShowToast,
+}) => {
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+  const [messageStyle, setMessageStyle] = useState<MessageStyle>('cordiale');
+  const [messageText, setMessageText] = useState('');
+  const [isCopied, setIsCopied] = useState(false);
+
+  const selectedCandidate =
+    candidates.find((c) => c.client.id === selectedClientId) || null;
+
+  useEffect(() => {
+    if (selectedCandidate) {
+      setMessageText(
+        buildPersonalizedMessage(
+          selectedCandidate.client,
+          selectedCandidate.daysSinceLast,
+          messageStyle,
+          userName
+        )
+      );
+      setIsCopied(false);
+    }
+  }, [selectedCandidate?.client.id, messageStyle, userName]);
+
+  const handleSelectCandidate = (candidate: RecallCandidate) => {
+    setSelectedClientId(candidate.client.id);
+    setMessageText(
+      buildPersonalizedMessage(
+        candidate.client,
+        candidate.daysSinceLast,
+        messageStyle,
+        userName
+      )
+    );
+    setIsCopied(false);
+  };
+
+  const handleResetDraft = () => {
+    if (!selectedCandidate) return;
+    setMessageText(
+      buildPersonalizedMessage(
+        selectedCandidate.client,
+        selectedCandidate.daysSinceLast,
+        messageStyle,
+        userName
+      )
+    );
+    setIsCopied(false);
+  };
+
+  const handleCopyMessage = async () => {
+    if (!messageText.trim()) return;
+    try {
+      await navigator.clipboard.writeText(messageText);
+      setIsCopied(true);
+      onShowToast(
+        'Messaggio copiato',
+        selectedCandidate
+          ? `Pronto per essere incollato e inviato a ${selectedCandidate.client.firstName}.`
+          : undefined
+      );
+      setTimeout(() => setIsCopied(false), 2500);
+    } catch {
+      onShowToast('Copia non riuscita', 'Seleziona il testo e copialo manualmente.', 'error');
     }
   };
 
-  const filteredAnalyses = useMemo(() => {
-    return analyses.filter((item) => {
-      // Ricerca testo
-      const matchesSearch =
-        item.client.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (item.client.lastService &&
-          item.client.lastService.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (item.client.phone && item.client.phone.includes(searchQuery));
-
-      if (!matchesSearch) return false;
-
-      // Filtro categorie
-      if (filterType === 'all_due') {
-        return item.isRecallDue;
-      }
-      if (filterType === 'urgent') {
-        return item.isRecallDue && item.overdueDays >= 14;
-      }
-      if (filterType === 'provisional') {
-        return item.isRecallDue && item.isProvisional;
-      }
-      if (filterType === 'all') {
-        return true;
-      }
-      return true;
-    });
-  }, [analyses, searchQuery, filterType]);
-
-  const counts = {
-    allDue: analyses.filter((a) => a.isRecallDue).length,
-    urgent: analyses.filter((a) => a.isRecallDue && a.overdueDays >= 14).length,
-    provisional: analyses.filter((a) => a.isRecallDue && a.isProvisional).length,
-    futureBooked: analyses.filter((a) => a.hasFutureAppointment).length,
-  };
-
-  return (
-    <div className="space-y-6 max-w-6xl mx-auto">
-      {/* Top Banner / Explanation of Recall Engine */}
-      <div className="bg-white rounded-3xl border border-teal-900/10 p-5 sm:p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-            <span className="text-xs font-bold uppercase tracking-wider text-teal-800">
-              Motore di Ricontatto Intelligente
-            </span>
-          </div>
-          <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-            Clienti da Ricontattare
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-500 max-w-2xl leading-relaxed">
-            ClientRecall calcola la frequenza abituale di ogni cliente in base agli appuntamenti
-            svolti. Chi ha già un appuntamento futuro fissato viene <strong>escluso automaticamente</strong>.
+  const composerContent = selectedCandidate ? (
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200">
+        <div>
+          <h3 className="text-base font-semibold text-slate-900">
+            {selectedCandidate.client.firstName} {selectedCandidate.client.lastName}
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+            {selectedCandidate.client.phone || 'Nessun telefono'} · {selectedCandidate.client.service}
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => setSelectedClientId(null)}
+          className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+          aria-label="Chiudi pannello messaggio"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
-          <div className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200/70 text-xs font-semibold text-amber-900 flex items-center gap-1.5">
-            <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
-            <span>{counts.allDue} in ritardo sul ciclo</span>
-          </div>
-          {counts.futureBooked > 0 && (
-            <div className="px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200/70 text-xs font-semibold text-teal-900 flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5 text-teal-600" />
-              <span>{counts.futureBooked} con appuntamento futuro</span>
-            </div>
-          )}
+      {/* Style selector */}
+      <div className="space-y-1.5">
+        <span className="block text-xs font-medium text-slate-700">Tono del messaggio</span>
+        <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+          {STYLE_LABELS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setMessageStyle(item.id)}
+              className={`py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                messageStyle === item.id
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Search and Filters */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cerca cliente o servizio..."
-            className="w-full pl-9 pr-4 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-          />
-        </div>
-
-        <div className="flex items-center gap-1 overflow-x-auto p-1 bg-slate-100/80 rounded-xl">
-          <button
-            onClick={() => setFilterType('all_due')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-all ${
-              filterType === 'all_due'
-                ? 'bg-white text-teal-950 shadow-2xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+      {/* Editable textarea */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <label
+            htmlFor="recall-message-editor"
+            className="block text-xs font-medium text-slate-700"
           >
-            Tutti da Ricontattare ({counts.allDue})
-          </button>
+            Testo personalizzato (modificabile)
+          </label>
           <button
-            onClick={() => setFilterType('urgent')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-all ${
-              filterType === 'urgent'
-                ? 'bg-white text-rose-700 shadow-2xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            type="button"
+            onClick={handleResetDraft}
+            className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
           >
-            Molto in ritardo ({counts.urgent})
-          </button>
-          <button
-            onClick={() => setFilterType('provisional')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-all ${
-              filterType === 'provisional'
-                ? 'bg-white text-amber-800 shadow-2xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Stime provvisorie ({counts.provisional})
-          </button>
-          <button
-            onClick={() => setFilterType('all')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-all ${
-              filterType === 'all'
-                ? 'bg-white text-slate-900 shadow-2xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Tutti i Clienti ({analyses.length})
+            <RotateCcw className="w-3 h-3" />
+            <span>Ripristina</span>
           </button>
         </div>
+        <textarea
+          id="recall-message-editor"
+          rows={7}
+          value={messageText}
+          onChange={(e) => {
+            setMessageText(e.target.value);
+            setIsCopied(false);
+          }}
+          className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 leading-relaxed focus:border-teal-700 focus:outline-none resize-y"
+        />
       </div>
 
-      {/* Recalls List */}
-      <div className="space-y-3">
-        {filteredAnalyses.length === 0 ? (
-          <div className="bg-white rounded-3xl border border-slate-200/80 p-12 text-center space-y-3">
-            <CheckCircle2 className="w-12 h-12 text-teal-600 mx-auto opacity-80" />
-            <h3 className="text-base font-bold text-slate-900">
-              Nessun cliente in questa categoria
-            </h3>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              Tutti i clienti sono in regola oppure hanno già un appuntamento futuro fissato.
-            </p>
-          </div>
+      <button
+        type="button"
+        onClick={handleCopyMessage}
+        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
+      >
+        {isCopied ? (
+          <>
+            <Check className="w-4 h-4" />
+            <span>Messaggio copiato</span>
+          </>
         ) : (
-          filteredAnalyses.map((analysis) => {
-            const { client } = analysis;
-            const isVeryUrgent = analysis.overdueDays >= 14;
+          <>
+            <Copy className="w-4 h-4" />
+            <span>Copia messaggio</span>
+          </>
+        )}
+      </button>
+    </div>
+  ) : null;
 
-            return (
-              <div
-                key={analysis.clientId}
-                className={`bg-white rounded-3xl border transition-all p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
-                  analysis.hasFutureAppointment
-                    ? 'border-slate-200 bg-slate-50/40 opacity-90'
-                    : isVeryUrgent
-                    ? 'border-rose-200/80 hover:border-rose-300'
-                    : analysis.isRecallDue
-                    ? 'border-amber-200/80 hover:border-amber-300'
-                    : 'border-slate-200/80'
-                }`}
-              >
-                {/* Left Side: Client Info and Metrics */}
-                <div className="flex items-start gap-4 flex-1 min-w-0">
-                  <div
-                    onClick={() => onOpenClientDrawer(client)}
-                    className="w-11 h-11 rounded-2xl bg-teal-50 border border-teal-200/60 flex items-center justify-center text-teal-800 font-bold text-sm shrink-0 cursor-pointer hover:bg-teal-100 transition-colors"
-                  >
-                    {client.name
-                      .split(' ')
-                      .map((n) => n[0])
-                      .join('')
-                      .slice(0, 2)}
-                  </div>
+  return (
+    <div className="max-w-5xl mx-auto space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <p className="text-sm text-slate-600">
+          Clienti che hanno superato la loro frequenza abituale dall’ultimo appuntamento.
+        </p>
+        {!isLoading && candidates.length > 0 && (
+          <p className="text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
+            {candidates.length} {candidates.length === 1 ? 'cliente' : 'clienti'} da ricontattare
+          </p>
+        )}
+      </div>
 
-                  <div className="space-y-1.5 flex-1 min-w-0">
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <h3
-                        onClick={() => onOpenClientDrawer(client)}
-                        className="text-sm font-bold text-slate-900 hover:text-teal-900 cursor-pointer transition-colors"
-                      >
-                        {client.name}
+      {isLoading ? (
+        <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
+          {[1, 2, 3].map((row) => (
+            <div key={row} className="p-5 flex items-center justify-between gap-4 animate-pulse">
+              <div className="space-y-2 flex-1">
+                <div className="h-4 bg-slate-200 rounded w-44" />
+                <div className="h-3 bg-slate-100 rounded w-64" />
+              </div>
+              <div className="h-9 bg-slate-100 rounded-lg w-32" />
+            </div>
+          ))}
+        </div>
+      ) : clients.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">
+          <h2 className="text-base font-semibold text-slate-900">Nessun cliente in archivio</h2>
+          <p className="text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+            Inserisci i tuoi clienti nella sezione Clienti per individuare automaticamente chi non
+            torna da troppo tempo.
+          </p>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={onGoToClients}
+              className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
+            >
+              Vai a Clienti
+            </button>
+          </div>
+        </div>
+      ) : candidates.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-2">
+          <h2 className="text-base font-semibold text-slate-900">
+            Nessun cliente da ricontattare
+          </h2>
+          <p className="text-sm text-slate-500 max-w-md mx-auto">
+            Tutti i clienti rientrano nella propria frequenza abituale rispetto all’ultimo
+            appuntamento registrato.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Simple List */}
+          <div
+            className={`${
+              selectedCandidate ? 'lg:col-span-7' : 'lg:col-span-12'
+            } bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden`}
+          >
+            {candidates.map((item) => {
+              const { client, daysSinceLast, overdueDays } = item;
+              const isSelected = selectedCandidate?.client.id === client.id;
+              const isHighOverdue = overdueDays >= Math.max(14, client.usualFrequencyDays);
+
+              return (
+                <div
+                  key={client.id}
+                  className={`p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
+                    isSelected ? 'bg-teal-50/40' : 'hover:bg-slate-50/70'
+                  }`}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        {client.firstName} {client.lastName}
                       </h3>
-
-                      {getChannelBadge(client.preferredChannel)}
-
-                      {/* Status Badges */}
-                      {analysis.hasFutureAppointment ? (
-                        <span className="text-[11px] font-semibold text-teal-900 bg-teal-50 border border-teal-300/80 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3 text-teal-600" />
-                          <span>Appuntamento futuro fissato ({analysis.nextFutureAppointmentDate})</span>
-                        </span>
-                      ) : isVeryUrgent ? (
-                        <span className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-300/80 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                          <AlertCircle className="w-3 h-3 text-rose-600" />
-                          <span>In ritardo di {analysis.overdueDays} giorni</span>
-                        </span>
-                      ) : analysis.isRecallDue ? (
-                        <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-300/80 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-amber-600" />
-                          <span>In ritardo di {analysis.overdueDays} giorni</span>
-                        </span>
-                      ) : (
-                        <span className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-300/80 px-2.5 py-0.5 rounded-full">
-                          In regola
-                        </span>
-                      )}
-
-                      {/* Stima Provvisoria Badge */}
-                      {analysis.isProvisional && !analysis.hasFutureAppointment && (
-                        <span className="text-[10px] font-medium text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md flex items-center gap-1">
-                          <Info className="w-3 h-3 text-slate-400" />
-                          <span>Stima provvisoria (pochi dati)</span>
+                      {client.phone && (
+                        <span className="text-xs text-slate-500 font-mono tabular-nums">
+                          {client.phone}
                         </span>
                       )}
                     </div>
 
-                    <p className="text-xs text-slate-600 font-medium">
-                      Ultimo servizio: <span className="text-slate-900 font-semibold">{client.lastService || 'Non specificato'}</span>
-                      {client.phone && <span className="text-slate-400 font-mono ml-2">· {client.phone}</span>}
-                    </p>
-
-                    {/* Rationale String */}
-                    <p className="text-[11px] text-slate-500 leading-relaxed font-mono">
-                      {analysis.rationale}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                      <span>{client.service}</span>
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        Ultimo: {formatDateIT(client.lastAppointmentDate)} ({daysSinceLast} gg fa)
+                      </span>
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        Abituale: ogni {client.usualFrequencyDays} gg
+                      </span>
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
+                      <span
+                        className={`font-mono tabular-nums font-semibold ${
+                          isHighOverdue ? 'text-rose-700' : 'text-amber-700'
+                        }`}
+                      >
+                        +{overdueDays} gg oltre la frequenza
+                      </span>
+                    </div>
                   </div>
-                </div>
-
-                {/* Right Side: Actions */}
-                <div className="flex items-center gap-2 self-start lg:self-center shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100 w-full lg:w-auto justify-end">
-                  <button
-                    onClick={() => onOpenAppointmentModal(client)}
-                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors shadow-2xs"
-                    title="Registra nuovo appuntamento"
-                  >
-                    <CalendarPlus className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Appuntamento</span>
-                  </button>
 
                   <button
-                    onClick={() => onSelectClientForRecall(client)}
-                    className="flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-xl transition-all shadow-xs active:scale-[0.98]"
+                    type="button"
+                    onClick={() => handleSelectCandidate(item)}
+                    className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      isSelected
+                        ? 'bg-teal-700 text-white'
+                        : 'bg-white border border-slate-200 text-slate-800 hover:bg-slate-50'
+                    }`}
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-teal-200" />
-                    <span>Prepara Messaggio</span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-70" />
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Prepara messaggio</span>
                   </button>
                 </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Side Composer */}
+          {selectedCandidate && (
+            <div className="hidden lg:block lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 sticky top-24">
+              {composerContent}
+            </div>
+          )}
+
+          {/* Mobile / Tablet Composer Modal */}
+          {selectedCandidate && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/35 lg:hidden"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-5 shadow-xl max-h-[90vh] overflow-y-auto">
+                {composerContent}
               </div>
-            );
-          })
-        )}
-      </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

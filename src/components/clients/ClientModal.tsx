@@ -1,245 +1,263 @@
 import React, { useState, useEffect } from 'react';
-import { X, Check, User, Phone, Mail, Clock, Calendar, Sparkles } from 'lucide-react';
-import { Client, RecallChannel, ClientStatus } from '../../types';
+import { X, AlertCircle } from 'lucide-react';
+import { Client, ClientInput } from '../../types';
+import { getLocalTodayString } from '../../services/recallEngine';
 
 interface ClientModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (clientData: Omit<Client, 'id' | 'createdAt'>, existingId?: string) => void;
+  onSave: (input: ClientInput, existingId?: string) => Promise<void>;
   clientToEdit?: Client | null;
-  defaultRecallDays?: number;
 }
+
+const FREQUENCY_PRESETS = [7, 14, 21, 30, 60, 90];
 
 export const ClientModal: React.FC<ClientModalProps> = ({
   isOpen,
   onClose,
   onSave,
   clientToEdit,
-  defaultRecallDays = 21,
 }) => {
-  const [name, setName] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
-  const [preferredChannel, setPreferredChannel] = useState<RecallChannel>('whatsapp');
-  const [lastContactDate, setLastContactDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [recommendedRecallDays, setRecommendedRecallDays] = useState(defaultRecallDays);
-  const [lastService, setLastService] = useState('');
-  const [notes, setNotes] = useState('');
+  const [service, setService] = useState('');
+  const [lastAppointmentDate, setLastAppointmentDate] = useState(getLocalTodayString);
+  const [usualFrequencyDays, setUsualFrequencyDays] = useState<number>(30);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
+    if (!isOpen) return;
+    setErrorMessage('');
+    setIsSaving(false);
+
     if (clientToEdit) {
-      setName(clientToEdit.name || '');
-      setPhone(clientToEdit.phone || '');
-      setEmail(clientToEdit.email || '');
-      setPreferredChannel(clientToEdit.preferredChannel || 'whatsapp');
-      setLastContactDate(clientToEdit.lastContactDate || new Date().toISOString().split('T')[0]);
-      setRecommendedRecallDays(clientToEdit.recommendedRecallDays || defaultRecallDays);
-      setLastService(clientToEdit.lastService || '');
-      setNotes(clientToEdit.notes || '');
+      setFirstName(clientToEdit.firstName);
+      setLastName(clientToEdit.lastName);
+      setPhone(clientToEdit.phone);
+      setService(clientToEdit.service);
+      setLastAppointmentDate(clientToEdit.lastAppointmentDate || getLocalTodayString());
+      setUsualFrequencyDays(clientToEdit.usualFrequencyDays || 30);
     } else {
-      setName('');
+      setFirstName('');
+      setLastName('');
       setPhone('');
-      setEmail('');
-      setPreferredChannel('whatsapp');
-      setLastContactDate(new Date().toISOString().split('T')[0]);
-      setRecommendedRecallDays(defaultRecallDays);
-      setLastService('');
-      setNotes('');
+      setService('');
+      setLastAppointmentDate(getLocalTodayString());
+      setUsualFrequencyDays(30);
     }
-  }, [clientToEdit, isOpen, defaultRecallDays]);
+  }, [isOpen, clientToEdit]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    setErrorMessage('');
 
-    onSave(
-      {
-        name: name.trim(),
-        phone: phone.trim() || undefined,
-        email: email.trim() || undefined,
-        preferredChannel,
-        lastContactDate,
-        recommendedRecallDays: Number(recommendedRecallDays) || defaultRecallDays,
-        lastService: lastService.trim() || 'Servizio / Trattamento',
-        notes: notes.trim() || undefined,
-      },
-      clientToEdit?.id
-    );
-    onClose();
+    if (!firstName.trim() || !lastName.trim()) {
+      setErrorMessage('Inserisci sia il nome che il cognome del cliente.');
+      return;
+    }
+    if (!service.trim()) {
+      setErrorMessage('Inserisci il servizio svolto.');
+      return;
+    }
+    if (!lastAppointmentDate) {
+      setErrorMessage('Seleziona la data dell’ultimo appuntamento.');
+      return;
+    }
+    if (!usualFrequencyDays || usualFrequencyDays < 1) {
+      setErrorMessage('Inserisci una frequenza abituale di almeno 1 giorno.');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      await onSave(
+        {
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          phone: phone.trim(),
+          service: service.trim(),
+          lastAppointmentDate,
+          usualFrequencyDays: Number(usualFrequencyDays),
+        },
+        clientToEdit?.id
+      );
+      onClose();
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Errore durante il salvataggio del cliente.'
+      );
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white border border-teal-900/10 rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/35"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="client-modal-title"
+    >
+      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg shadow-xl overflow-hidden max-h-[92vh] flex flex-col">
         {/* Header */}
-        <div className="p-5 bg-gradient-to-r from-teal-950 via-[#0D5C63] to-teal-800 text-white flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center text-teal-200">
-              <User className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold">
-                {clientToEdit ? 'Modifica Scheda Cliente' : 'Aggiungi Nuovo Cliente'}
-              </h2>
-              <p className="text-xs text-teal-100/80">
-                I dati vengono associati al tuo account personale con protezione RLS
-              </p>
-            </div>
-          </div>
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+          <h2 id="client-modal-title" className="text-base font-semibold text-slate-900">
+            {clientToEdit ? 'Modifica cliente' : 'Nuovo cliente'}
+          </h2>
           <button
+            type="button"
             onClick={onClose}
-            className="text-white/70 hover:text-white p-1 rounded-lg hover:bg-white/10"
+            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg transition-colors"
+            aria-label="Chiudi finestra"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="overflow-y-auto p-6 space-y-4 flex-1 text-xs sm:text-sm text-slate-800">
-          {/* Nome */}
-          <div>
-            <label className="block text-xs font-bold text-slate-900 uppercase tracking-wider mb-1">
-              Nome e Cognome *
-            </label>
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="es. Marco Rossi"
-              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 text-slate-800"
-            />
-          </div>
+        {/* Form */}
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
+          {errorMessage && (
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg flex items-start gap-2 text-xs text-rose-800">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{errorMessage}</span>
+            </div>
+          )}
 
-          {/* Recapiti: Telefono & Email */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-900 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-                <Phone className="w-3.5 h-3.5 text-teal-700" />
-                <span>Telefono / Cellulare</span>
+              <label htmlFor="client-first-name" className="block text-xs font-medium text-slate-700 mb-1.5">
+                Nome *
               </label>
               <input
+                id="client-first-name"
+                type="text"
+                required
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                placeholder="Es. Marco"
+                className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="client-last-name" className="block text-xs font-medium text-slate-700 mb-1.5">
+                Cognome *
+              </label>
+              <input
+                id="client-last-name"
+                type="text"
+                required
+                value={lastName}
+                onChange={(e) => setLastName(e.target.value)}
+                placeholder="Es. Rossi"
+                className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="client-phone" className="block text-xs font-medium text-slate-700 mb-1.5">
+                Telefono
+              </label>
+              <input
+                id="client-phone"
                 type="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="+39 340 1234567"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 font-mono text-slate-800"
+                placeholder="Es. +39 340 1234567"
+                className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 font-mono tabular-nums focus:border-teal-700 focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-900 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5 text-teal-700" />
-                <span>Email</span>
+              <label htmlFor="client-last-date" className="block text-xs font-medium text-slate-700 mb-1.5">
+                Ultimo appuntamento *
               </label>
               <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="cliente@email.it"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 font-mono text-slate-800"
-              />
-            </div>
-          </div>
-
-          {/* Tipo di servizio */}
-          <div>
-            <label className="block text-xs font-bold text-slate-900 uppercase tracking-wider mb-1">
-              Tipo di Servizio Abituale *
-            </label>
-            <input
-              type="text"
-              required
-              value={lastService}
-              onChange={(e) => setLastService(e.target.value)}
-              placeholder="es. Taglio & Modellatura Barba, Pulizia Viso, Seduta Posturale..."
-              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 text-slate-800"
-            />
-          </div>
-
-          {/* Data Ultimo Appuntamento & Canale */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-900 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-teal-700" />
-                <span>Ultimo Appuntamento Conosciuto *</span>
-              </label>
-              <input
+                id="client-last-date"
                 type="date"
                 required
-                value={lastContactDate}
-                onChange={(e) => setLastContactDate(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 font-mono text-slate-800"
+                value={lastAppointmentDate}
+                onChange={(e) => setLastAppointmentDate(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 font-mono tabular-nums focus:border-teal-700 focus:outline-none"
               />
             </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-900 uppercase tracking-wider mb-1">
-                Canale Preferito
-              </label>
-              <select
-                value={preferredChannel}
-                onChange={(e) => setPreferredChannel(e.target.value as RecallChannel)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 text-slate-800"
-              >
-                <option value="whatsapp">WhatsApp (Consigliato)</option>
-                <option value="sms">SMS</option>
-                <option value="email">Email</option>
-                <option value="call">Chiamata Telefonica</option>
-              </select>
-            </div>
           </div>
 
-          {/* Intervallo stimato giorni */}
           <div>
-            <label className="block text-xs font-bold text-slate-900 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-teal-700" />
-              <span>Intervallo iniziale stimato (giorni)</span>
+            <label htmlFor="client-service" className="block text-xs font-medium text-slate-700 mb-1.5">
+              Servizio *
             </label>
             <input
-              type="number"
-              min="7"
-              max="180"
-              value={recommendedRecallDays}
-              onChange={(e) => setRecommendedRecallDays(Number(e.target.value) || 28)}
-              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 font-mono text-slate-800"
+              id="client-service"
+              type="text"
+              required
+              value={service}
+              onChange={(e) => setService(e.target.value)}
+              placeholder="Es. Taglio e barba, Pulizia viso, Seduta fisioterapica"
+              className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
             />
-            <span className="text-[11px] text-slate-400 mt-1 block">
-              Verrà ricalcolato automaticamente in base allo storico reale non appena saranno presenti almeno 2 appuntamenti svolti.
-            </span>
           </div>
 
-          {/* Note */}
-          <div>
-            <label className="block text-xs font-bold text-slate-900 uppercase tracking-wider mb-1">
-              Note per la personalizzazione dei messaggi
+          <div className="space-y-2">
+            <label htmlFor="client-frequency" className="block text-xs font-medium text-slate-700">
+              Frequenza abituale (ogni quanti giorni torna) *
             </label>
-            <textarea
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="es. Preferisce il giovedì pomeriggio; cliente molto attento ai dettagli..."
-              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700 text-slate-800 resize-none text-xs"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                id="client-frequency"
+                type="number"
+                min={1}
+                max={3650}
+                required
+                value={usualFrequencyDays}
+                onChange={(e) => setUsualFrequencyDays(Number(e.target.value))}
+                className="w-28 px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 font-mono tabular-nums focus:border-teal-700 focus:outline-none"
+              />
+              <span className="text-xs text-slate-500">giorni</span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {FREQUENCY_PRESETS.map((days) => (
+                <button
+                  key={days}
+                  type="button"
+                  onClick={() => setUsualFrequencyDays(days)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer font-mono tabular-nums ${
+                    usualFrequencyDays === days
+                      ? 'bg-teal-50 border-teal-700 text-teal-800'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {days} gg
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-slate-500">
+              Se supererà questa soglia senza tornare, comparirà nella lista “Da ricontattare”.
+            </p>
           </div>
 
-          {/* Footer buttons */}
-          <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+          <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
+              disabled={isSaving}
+              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
             >
               Annulla
             </button>
             <button
               type="submit"
-              className="px-5 py-2.5 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-xl shadow-xs transition-all flex items-center gap-1.5 active:scale-[0.98]"
+              disabled={isSaving}
+              className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
             >
-              <Check className="w-4 h-4" />
-              <span>{clientToEdit ? 'Salva Modifiche' : 'Crea Cliente'}</span>
+              {isSaving ? 'Salvataggio...' : clientToEdit ? 'Salva modifiche' : 'Aggiungi cliente'}
             </button>
           </div>
         </form>
