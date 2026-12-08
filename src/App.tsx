@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AuthProvider, useAuth } from './services/authContext';
 import { AuthScreen } from './components/auth/AuthScreen';
+import { ChangeEmailModal } from './components/auth/ChangeEmailModal';
 import { SupabaseSetupNotice } from './components/auth/SupabaseSetupNotice';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
@@ -12,7 +13,17 @@ import { analyzeClientsForRecall } from './services/recallEngine';
 import { Client, ClientInput, NavTab } from './types';
 
 function Workspace() {
-  const { user, isLoading: isAuthLoading, isConfigured, isPasswordRecovery, signOut } = useAuth();
+  const {
+    user,
+    isLoading: isAuthLoading,
+    isConfigured,
+    isEmailVerified,
+    isPasswordRecovery,
+    authCallbackNotice,
+    authUrlError,
+    clearAuthFeedback,
+    signOut,
+  } = useAuth();
 
   const [currentTab, setCurrentTab] = useState<NavTab>('clients');
   const [clients, setClients] = useState<Client[]>([]);
@@ -21,6 +32,7 @@ function Workspace() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
+  const [isChangeEmailOpen, setIsChangeEmailOpen] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const showToast = useCallback(
@@ -29,7 +41,7 @@ function Workspace() {
       setToasts((prev) => [...prev, { id, title, message, type }]);
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3200);
+      }, 4000);
     },
     []
   );
@@ -38,8 +50,34 @@ function Workspace() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
+  const canAccessPrivateWorkspace = Boolean(user && isEmailVerified && !isPasswordRecovery);
+
+  // Protezione rotte dirette: un utente non autenticato o non verificato viene sempre riportato su /
+  useEffect(() => {
+    if (isAuthLoading) return;
+    if (!canAccessPrivateWorkspace && typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
+  }, [isAuthLoading, canAccessPrivateWorkspace]);
+
+  // Mostra eventuali notifiche di verifica email / cambio email quando l'utente entra
+  useEffect(() => {
+    if (!canAccessPrivateWorkspace) return;
+    if (authUrlError) {
+      showToast('Verifica collegamento', authUrlError, 'error');
+      clearAuthFeedback();
+    } else if (authCallbackNotice) {
+      showToast(
+        authCallbackNotice.type === 'success' ? 'Conferma completata' : 'Aggiornamento account',
+        authCallbackNotice.message,
+        authCallbackNotice.type
+      );
+      clearAuthFeedback();
+    }
+  }, [canAccessPrivateWorkspace, authUrlError, authCallbackNotice, clearAuthFeedback, showToast]);
+
   const loadClients = useCallback(async () => {
-    if (!user) {
+    if (!user || !isEmailVerified) {
       setClients([]);
       return;
     }
@@ -62,17 +100,19 @@ function Workspace() {
     } finally {
       setIsClientsLoading(false);
     }
-  }, [user]);
+  }, [user, isEmailVerified]);
 
   useEffect(() => {
-    if (user && !isPasswordRecovery) {
+    if (canAccessPrivateWorkspace) {
       loadClients();
     } else {
       setClients([]);
       setSchemaMissing(false);
       setLoadError(null);
+      setIsChangeEmailOpen(false);
+      setIsCreateModalOpen(false);
     }
-  }, [user, isPasswordRecovery, loadClients]);
+  }, [canAccessPrivateWorkspace, loadClients]);
 
   const recallCandidates = useMemo(() => {
     return analyzeClientsForRecall(clients);
@@ -112,6 +152,8 @@ function Workspace() {
   const handleSignOut = async () => {
     setClients([]);
     setCurrentTab('clients');
+    setIsChangeEmailOpen(false);
+    setIsCreateModalOpen(false);
     await signOut();
   };
 
@@ -130,12 +172,12 @@ function Workspace() {
     return <SupabaseSetupNotice />;
   }
 
-  if (!user || isPasswordRecovery) {
+  if (!canAccessPrivateWorkspace) {
     return <AuthScreen />;
   }
 
   const userName =
-    typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : undefined;
+    typeof user?.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : undefined;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -145,9 +187,10 @@ function Workspace() {
         recallCount={recallCandidates.length}
         clientsCount={clients.length}
         userName={userName}
-        userEmail={user.email}
+        userEmail={user?.email}
         isMobileOpen={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        onOpenChangeEmail={() => setIsChangeEmailOpen(true)}
         onSignOut={handleSignOut}
       />
 
@@ -186,6 +229,12 @@ function Workspace() {
           )}
         </main>
       </div>
+
+      <ChangeEmailModal
+        isOpen={isChangeEmailOpen}
+        currentEmail={user?.email}
+        onClose={() => setIsChangeEmailOpen(false)}
+      />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>

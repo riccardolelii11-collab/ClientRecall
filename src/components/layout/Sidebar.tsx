@@ -1,5 +1,5 @@
 import React from 'react';
-import { Users, Clock, LogOut, X } from 'lucide-react';
+import { Users, Clock, LogOut, X, Mail } from 'lucide-react';
 import { NavTab } from '../../types';
 
 interface SidebarProps {
@@ -11,6 +11,7 @@ interface SidebarProps {
   userEmail?: string;
   isMobileOpen: boolean;
   onCloseMobile: () => void;
+  onOpenChangeEmail: () => void;
   onSignOut: () => void;
 }
 
@@ -23,6 +24,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   userEmail,
   isMobileOpen,
   onCloseMobile,
+  onOpenChangeEmail,
   onSignOut,
 }) => {
   const navItems: {
@@ -122,13 +124,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Account & Sign Out */}
-        <div className="p-4 border-t border-slate-200 space-y-3">
-          <div className="px-2">
+        <div className="p-4 border-t border-slate-200 space-y-2">
+          <div className="px-2 pb-1">
             {userName && (
               <p className="text-xs font-semibold text-slate-900 truncate">{userName}</p>
             )}
             <p className="text-xs text-slate-500 truncate">{userEmail || 'Account connesso'}</p>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              onCloseMobile();
+              onOpenChangeEmail();
+            }}
+            className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+          >
+            <Mail className="w-4 h-4 shrink-0" />
+            <span>Cambia email</span>
+          </button>
 
           <button
             type="button"
