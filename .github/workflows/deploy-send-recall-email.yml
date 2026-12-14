@@ -33,4 +33,4 @@ jobs:
             echo "Errore: secret SUPABASE_PROJECT_ID mancante." >&2
             exit 1
           fi
-          supabase functions deploy send-recall-email --project-ref "$SUPABASE_PROJECT_ID"
+          supabase functions deploy send-recall-email --project-ref "$SUPABASE_PROJECT_ID" --yes
