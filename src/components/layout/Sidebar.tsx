@@ -1,5 +1,5 @@
 import React from 'react';
-import { Users, Clock, LogOut, X, Mail } from 'lucide-react';
+import { Users, Clock, User, LogOut, X, Mail } from 'lucide-react';
 import { NavTab } from '../../types';
 
 interface SidebarProps {
@@ -31,7 +31,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     id: NavTab;
     label: string;
     icon: React.ReactNode;
-    count: number;
+    count?: number;
   }[] = [
     {
       id: 'clients',
@@ -44,6 +44,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Da ricontattare',
       icon: <Clock className="w-4 h-4 shrink-0" />,
       count: recallCount,
+    },
+    {
+      id: 'profile',
+      label: 'Profilo',
+      icon: <User className="w-4 h-4 shrink-0" />,
     },
   ];
 
@@ -104,7 +109,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </span>
                     <span>{item.label}</span>
                   </span>
-                  {item.count > 0 && (
+                  {typeof item.count === 'number' && item.count > 0 && (
                     <span
                       className={`text-xs font-mono tabular-nums ${
                         item.id === 'recalls' && !isActive

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AuthProvider, useAuth } from './services/authContext';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { ChangeEmailModal } from './components/auth/ChangeEmailModal';
@@ -7,10 +7,18 @@ import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { ClientsView } from './components/clients/ClientsView';
 import { RecallsView } from './components/recalls/RecallsView';
+import { ProfileView } from './components/profile/ProfileView';
 import { ToastContainer, ToastMessage } from './components/ui/Toast';
 import { supabaseDataService, DatabaseSchemaError } from './services/supabaseDataService';
+import { profileService } from './services/profileService';
 import { analyzeClientsForRecall } from './services/recallEngine';
-import { Client, ClientInput, NavTab } from './types';
+import {
+  Client,
+  ClientInput,
+  NavTab,
+  ProfessionalProfile,
+  ProfessionalProfileInput,
+} from './types';
 
 function Workspace() {
   const {
@@ -30,10 +38,16 @@ function Workspace() {
   const [isClientsLoading, setIsClientsLoading] = useState<boolean>(false);
   const [schemaMissing, setSchemaMissing] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [professionalProfile, setProfessionalProfile] = useState<ProfessionalProfile | null>(null);
+  const [isProfileLoading, setIsProfileLoading] = useState<boolean>(false);
+  const [profileLoadError, setProfileLoadError] = useState<string | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
   const [isChangeEmailOpen, setIsChangeEmailOpen] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const activeUserIdRef = useRef<string | null>(null);
+  const profileRequestIdRef = useRef<number>(0);
 
   const showToast = useCallback(
     (title: string, message?: string, type: 'success' | 'error' | 'info' = 'success') => {
@@ -51,6 +65,7 @@ function Workspace() {
   };
 
   const canAccessPrivateWorkspace = Boolean(user && isEmailVerified && !isPasswordRecovery);
+  const authenticatedUserId = canAccessPrivateWorkspace && user ? user.id : null;
 
   // Protezione rotte dirette: un utente non autenticato o non verificato viene sempre riportato su /
   useEffect(() => {
@@ -102,17 +117,71 @@ function Workspace() {
     }
   }, [user, isEmailVerified]);
 
+  const loadProfile = useCallback(async () => {
+    if (!authenticatedUserId) {
+      profileRequestIdRef.current += 1;
+      setProfessionalProfile(null);
+      setProfileLoadError(null);
+      setIsProfileLoading(false);
+      return;
+    }
+
+    const targetUserId = authenticatedUserId;
+    const requestId = ++profileRequestIdRef.current;
+
+    setIsProfileLoading(true);
+    setProfileLoadError(null);
+
+    try {
+      const loadedProfile = await profileService.getProfile(targetUserId);
+      if (
+        requestId !== profileRequestIdRef.current ||
+        activeUserIdRef.current !== targetUserId
+      ) {
+        return;
+      }
+      setProfessionalProfile(loadedProfile);
+    } catch (err: unknown) {
+      if (
+        requestId !== profileRequestIdRef.current ||
+        activeUserIdRef.current !== targetUserId
+      ) {
+        return;
+      }
+      setProfileLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Errore nel caricamento del profilo professionale.'
+      );
+    } finally {
+      if (
+        requestId === profileRequestIdRef.current &&
+        activeUserIdRef.current === targetUserId
+      ) {
+        setIsProfileLoading(false);
+      }
+    }
+  }, [authenticatedUserId]);
+
   useEffect(() => {
-    if (canAccessPrivateWorkspace) {
+    activeUserIdRef.current = authenticatedUserId;
+
+    if (authenticatedUserId) {
       loadClients();
+      loadProfile();
     } else {
+      profileRequestIdRef.current += 1;
       setClients([]);
       setSchemaMissing(false);
       setLoadError(null);
+      setProfessionalProfile(null);
+      setProfileLoadError(null);
+      setIsProfileLoading(false);
+      setCurrentTab('clients');
       setIsChangeEmailOpen(false);
       setIsCreateModalOpen(false);
     }
-  }, [canAccessPrivateWorkspace, loadClients]);
+  }, [authenticatedUserId, loadClients, loadProfile]);
 
   const recallCandidates = useMemo(() => {
     return analyzeClientsForRecall(clients);
@@ -149,8 +218,37 @@ function Workspace() {
     showToast('Cliente eliminato');
   };
 
+  const handleSaveProfile = async (input: ProfessionalProfileInput) => {
+    if (!authenticatedUserId) {
+      throw new Error('Sessione non valida. Effettua nuovamente l’accesso.');
+    }
+
+    const targetUserId = authenticatedUserId;
+    const requestId = ++profileRequestIdRef.current;
+
+    const saved = await profileService.upsertProfile(targetUserId, input);
+    if (
+      requestId !== profileRequestIdRef.current ||
+      activeUserIdRef.current !== targetUserId
+    ) {
+      return;
+    }
+
+    setProfessionalProfile(saved);
+    setProfileLoadError(null);
+    showToast(
+      'Profilo aggiornato',
+      'I dati del tuo profilo professionale sono stati salvati.'
+    );
+  };
+
   const handleSignOut = async () => {
+    activeUserIdRef.current = null;
+    profileRequestIdRef.current += 1;
     setClients([]);
+    setProfessionalProfile(null);
+    setProfileLoadError(null);
+    setIsProfileLoading(false);
     setCurrentTab('clients');
     setIsChangeEmailOpen(false);
     setIsCreateModalOpen(false);
@@ -176,8 +274,15 @@ function Workspace() {
     return <AuthScreen />;
   }
 
-  const userName =
-    typeof user?.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : undefined;
+  const authUserName =
+    typeof user?.user_metadata?.full_name === 'string'
+      ? user.user_metadata.full_name.trim()
+      : '';
+  const profileFullName = [professionalProfile?.firstName, professionalProfile?.lastName]
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .join(' ');
+  const sidebarUserName = profileFullName || authUserName || undefined;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -186,7 +291,7 @@ function Workspace() {
         onSelectTab={setCurrentTab}
         recallCount={recallCandidates.length}
         clientsCount={clients.length}
-        userName={userName}
+        userName={sidebarUserName}
         userEmail={user?.email}
         isMobileOpen={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
@@ -222,9 +327,20 @@ function Workspace() {
               clients={clients}
               candidates={recallCandidates}
               isLoading={isClientsLoading}
-              userName={userName}
+              userName={authUserName || undefined}
               onGoToClients={() => setCurrentTab('clients')}
               onShowToast={showToast}
+            />
+          )}
+
+          {currentTab === 'profile' && (
+            <ProfileView
+              profile={professionalProfile}
+              loading={isProfileLoading}
+              loadError={profileLoadError}
+              onRetryLoad={loadProfile}
+              fallbackEmail={user?.email}
+              onSave={handleSaveProfile}
             />
           )}
         </main>

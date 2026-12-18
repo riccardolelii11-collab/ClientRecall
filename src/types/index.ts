@@ -1,4 +1,4 @@
-export type NavTab = 'clients' | 'recalls';
+export type NavTab = 'clients' | 'recalls' | 'profile';
 
 export interface Client {
   id: string;
@@ -30,3 +30,27 @@ export interface RecallCandidate {
 }
 
 export type MessageStyle = 'cordiale' | 'breve' | 'diretto';
+
+export interface ProfessionalProfile {
+  id: string;
+  userId: string;
+  businessName: string;
+  firstName: string;
+  lastName: string;
+  replyToEmail: string | null;
+  logoPath: string | null;
+  logoUpdatedAt: string | null;
+  welcomeDismissed: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProfessionalProfileInput {
+  businessName: string;
+  firstName: string;
+  lastName: string;
+  replyToEmail?: string | null;
+  logoPath?: string | null;
+  logoUpdatedAt?: string | null;
+  welcomeDismissed?: boolean;
+}

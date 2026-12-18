@@ -13,7 +13,12 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMobileSidebar,
   onOpenNewClient,
 }) => {
-  const title = currentTab === 'clients' ? 'Clienti' : 'Da ricontattare';
+  const title =
+    currentTab === 'clients'
+      ? 'Clienti'
+      : currentTab === 'recalls'
+      ? 'Da ricontattare'
+      : 'Profilo professionale';
 
   return (
     <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
