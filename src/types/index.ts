@@ -54,3 +54,40 @@ export interface ProfessionalProfileInput {
   logoUpdatedAt?: string | null;
   welcomeDismissed?: boolean;
 }
+
+export interface ClientDetailsInput {
+  firstName: string;
+  lastName: string;
+  phone: string;
+  usualFrequencyDays: number;
+}
+
+export interface ClientCreateInput {
+  firstName: string;
+  lastName: string;
+  phone: string;
+  service: string;
+  appointmentDate: string; // YYYY-MM-DD
+  usualFrequencyDays: number;
+  notes?: string | null;
+}
+
+export type AppointmentSource = 'manual' | 'migrated_snapshot';
+
+export interface Appointment {
+  id: string;
+  userId: string;
+  clientId: string;
+  appointmentDate: string; // YYYY-MM-DD
+  service: string;
+  notes: string | null;
+  source: AppointmentSource;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AppointmentInput {
+  appointmentDate: string; // YYYY-MM-DD
+  service: string;
+  notes?: string | null;
+}

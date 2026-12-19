@@ -1,25 +1,34 @@
-import React, { useState, useMemo } from 'react';
-import { Search, Pencil, Trash2, Plus, Database, Copy, Check, RefreshCw } from 'lucide-react';
-import { Client, ClientInput } from '../../types';
-import { diffDays, formatDateIT, getLocalTodayString } from '../../services/recallEngine';
-import { SUPABASE_CLIENTS_SCHEMA_SQL } from '../../services/supabaseDataService';
+import React, { useState, useMemo, useEffect } from 'react';
+import { Search, Pencil, Trash2, Plus, Database, RefreshCw, History } from 'lucide-react';
+import { Client, ClientCreateInput, ClientDetailsInput } from '../../types';
+import { diffDays, formatDateIT } from '../../services/recallEngine';
+import { getRomeTodayString } from '../../services/appointmentService';
 import { ClientModal } from './ClientModal';
+import { ClientHistoryModal } from './ClientHistoryModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 
 interface ClientsViewProps {
+  userId: string | null;
   clients: Client[];
   isLoading: boolean;
   schemaMissing: boolean;
   loadError: string | null;
   onRetryLoad: () => void;
-  onCreateClient: (input: ClientInput) => Promise<void>;
-  onUpdateClient: (clientId: string, input: ClientInput) => Promise<void>;
+  onCreateClient: (input: ClientCreateInput) => Promise<void>;
+  onUpdateClient: (clientId: string, input: ClientDetailsInput) => Promise<void>;
   onDeleteClient: (clientId: string) => Promise<void>;
+  onRefreshClient: (clientId: string) => Promise<void>;
+  onShowToast: (
+    title: string,
+    message?: string,
+    type?: 'success' | 'error' | 'info'
+  ) => void;
   isCreateModalOpen: boolean;
   setIsCreateModalOpen: (open: boolean) => void;
 }
 
 export const ClientsView: React.FC<ClientsViewProps> = ({
+  userId,
   clients,
   isLoading,
   schemaMissing,
@@ -28,15 +37,37 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   onCreateClient,
   onUpdateClient,
   onDeleteClient,
+  onRefreshClient,
+  onShowToast,
   isCreateModalOpen,
   setIsCreateModalOpen,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [deletingClient, setDeletingClient] = useState<Client | null>(null);
-  const [copiedSql, setCopiedSql] = useState(false);
+  const [historyClientId, setHistoryClientId] = useState<string | null>(null);
 
-  const today = getLocalTodayString();
+  const today = getRomeTodayString();
+
+  const historyClient = useMemo(
+    () => (historyClientId ? clients.find((c) => c.id === historyClientId) ?? null : null),
+    [clients, historyClientId]
+  );
+
+  useEffect(() => {
+    setHistoryClientId(null);
+  }, [userId]);
+
+  useEffect(() => {
+    if (historyClientId && !clients.some((c) => c.id === historyClientId)) {
+      setHistoryClientId(null);
+    }
+  }, [clients, historyClientId]);
+
+  const handleConfirmDelete = async (clientId: string) => {
+    await onDeleteClient(clientId);
+    setHistoryClientId((current) => (current === clientId ? null : current));
+  };
 
   const filteredClients = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -51,66 +82,21 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     });
   }, [clients, searchQuery]);
 
-  const handleSaveModal = async (input: ClientInput, existingId?: string) => {
-    if (existingId) {
-      await onUpdateClient(existingId, input);
-    } else {
-      await onCreateClient(input);
-    }
-  };
-
-  const handleCopySql = async () => {
-    try {
-      await navigator.clipboard.writeText(SUPABASE_CLIENTS_SCHEMA_SQL);
-      setCopiedSql(true);
-      setTimeout(() => setCopiedSql(false), 2500);
-    } catch {
-      // Clipboard fallback ignored
-    }
-  };
-
   if (schemaMissing) {
     return (
-      <div className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-5">
-        <div className="space-y-1">
+      <div className="max-w-xl mx-auto bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-5">
+        <div className="space-y-2">
           <div className="flex items-center gap-2 text-teal-700 text-xs font-semibold">
             <Database className="w-4 h-4" />
-            <span>Configurazione tabella Supabase</span>
+            <span>Configurazione database</span>
           </div>
           <h2 className="text-lg font-semibold text-slate-900">
-            Crea la tabella <code className="font-mono">clients</code> nel tuo progetto Supabase
+            Problema di configurazione del database
           </h2>
           <p className="text-sm text-slate-600 leading-relaxed">
-            L’autenticazione è attiva, ma la tabella <code className="font-mono">public.clients</code>{' '}
-            non è ancora presente. Esegui questo script nel tuo{' '}
-            <strong>Supabase SQL Editor</strong> per creare la tabella e le policy Row Level Security
-            (RLS).
+            Non è possibile caricare i dati richiesti con la configurazione attuale del database.
+            Verifica che lo schema aggiornato sia stato applicato correttamente e riprova.
           </p>
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-end">
-            <button
-              type="button"
-              onClick={handleCopySql}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
-            >
-              {copiedSql ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>Copiato</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copia SQL</span>
-                </>
-              )}
-            </button>
-          </div>
-          <pre className="p-4 bg-slate-900 text-slate-100 rounded-lg text-xs font-mono overflow-x-auto max-h-72 leading-relaxed">
-            {SUPABASE_CLIENTS_SCHEMA_SQL}
-          </pre>
         </div>
 
         <div className="flex justify-end">
@@ -120,7 +106,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" />
-            <span>Verifica nuovamente</span>
+            <span>Riprova</span>
           </button>
         </div>
       </div>
@@ -178,8 +164,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">
           <h2 className="text-base font-semibold text-slate-900">Nessun cliente salvato</h2>
           <p className="text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
-            Aggiungi il primo cliente inserendo nome, cognome, telefono, servizio svolto, data
-            dell’ultimo appuntamento e frequenza abituale.
+            Aggiungi il primo cliente inserendo nome, cognome, telefono, frequenza abituale e i
+            dettagli della prima visita.
           </p>
           <div className="pt-2">
             <button
@@ -254,6 +240,15 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                         <div className="inline-flex items-center justify-end gap-1">
                           <button
                             type="button"
+                            onClick={() => setHistoryClientId(client.id)}
+                            className="p-2 text-slate-500 hover:text-teal-700 hover:bg-teal-50 rounded-lg transition-colors cursor-pointer"
+                            aria-label={`Cronologia di ${client.firstName} ${client.lastName}`}
+                            title="Cronologia"
+                          >
+                            <History className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setEditingClient(client)}
                             className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                             aria-label={`Modifica ${client.firstName} ${client.lastName}`}
@@ -297,6 +292,15 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
+                        onClick={() => setHistoryClientId(client.id)}
+                        className="p-2 text-slate-500 hover:text-teal-700 hover:bg-teal-50 rounded-lg"
+                        aria-label={`Cronologia di ${client.firstName} ${client.lastName}`}
+                        title="Cronologia"
+                      >
+                        <History className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setEditingClient(client)}
                         className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
                         aria-label={`Modifica ${client.firstName} ${client.lastName}`}
@@ -337,15 +341,25 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
           setIsCreateModalOpen(false);
           setEditingClient(null);
         }}
-        onSave={handleSaveModal}
+        onCreate={onCreateClient}
+        onUpdateDetails={onUpdateClient}
         clientToEdit={editingClient}
+      />
+
+      {/* Client History Modal */}
+      <ClientHistoryModal
+        client={historyClient}
+        userId={userId}
+        onClose={() => setHistoryClientId(null)}
+        onRefreshClient={onRefreshClient}
+        onShowToast={onShowToast}
       />
 
       {/* Delete Confirmation Modal */}
       <DeleteConfirmModal
         client={deletingClient}
         onClose={() => setDeletingClient(null)}
-        onConfirm={onDeleteClient}
+        onConfirm={handleConfirmDelete}
       />
     </div>
   );

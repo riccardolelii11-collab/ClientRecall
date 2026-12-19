@@ -8,13 +8,15 @@ import { Header } from './components/layout/Header';
 import { ClientsView } from './components/clients/ClientsView';
 import { RecallsView } from './components/recalls/RecallsView';
 import { ProfileView } from './components/profile/ProfileView';
+import { WelcomeProfileBanner } from './components/profile/WelcomeProfileBanner';
 import { ToastContainer, ToastMessage } from './components/ui/Toast';
 import { supabaseDataService, DatabaseSchemaError } from './services/supabaseDataService';
 import { profileService } from './services/profileService';
 import { analyzeClientsForRecall } from './services/recallEngine';
 import {
   Client,
-  ClientInput,
+  ClientCreateInput,
+  ClientDetailsInput,
   NavTab,
   ProfessionalProfile,
   ProfessionalProfileInput,
@@ -47,6 +49,7 @@ function Workspace() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const activeUserIdRef = useRef<string | null>(null);
+  const clientsRequestIdRef = useRef<number>(0);
   const profileRequestIdRef = useRef<number>(0);
 
   const showToast = useCallback(
@@ -66,6 +69,9 @@ function Workspace() {
 
   const canAccessPrivateWorkspace = Boolean(user && isEmailVerified && !isPasswordRecovery);
   const authenticatedUserId = canAccessPrivateWorkspace && user ? user.id : null;
+
+  // Aggiornamento sincrono per chiudere la finestra prima dell'esecuzione degli effect
+  activeUserIdRef.current = authenticatedUserId;
 
   // Protezione rotte dirette: un utente non autenticato o non verificato viene sempre riportato su /
   useEffect(() => {
@@ -92,19 +98,38 @@ function Workspace() {
   }, [canAccessPrivateWorkspace, authUrlError, authCallbackNotice, clearAuthFeedback, showToast]);
 
   const loadClients = useCallback(async () => {
-    if (!user || !isEmailVerified) {
+    if (!authenticatedUserId) {
+      clientsRequestIdRef.current += 1;
       setClients([]);
+      setSchemaMissing(false);
+      setLoadError(null);
+      setIsClientsLoading(false);
       return;
     }
+
+    const targetUserId = authenticatedUserId;
+    const requestId = ++clientsRequestIdRef.current;
 
     setIsClientsLoading(true);
     setSchemaMissing(false);
     setLoadError(null);
 
     try {
-      const rows = await supabaseDataService.getClients(user.id);
+      const rows = await supabaseDataService.getClients(targetUserId);
+      if (
+        requestId !== clientsRequestIdRef.current ||
+        activeUserIdRef.current !== targetUserId
+      ) {
+        return;
+      }
       setClients(rows);
     } catch (err: unknown) {
+      if (
+        requestId !== clientsRequestIdRef.current ||
+        activeUserIdRef.current !== targetUserId
+      ) {
+        return;
+      }
       if (err instanceof DatabaseSchemaError) {
         setSchemaMissing(true);
       } else {
@@ -113,9 +138,14 @@ function Workspace() {
         );
       }
     } finally {
-      setIsClientsLoading(false);
+      if (
+        requestId === clientsRequestIdRef.current &&
+        activeUserIdRef.current === targetUserId
+      ) {
+        setIsClientsLoading(false);
+      }
     }
-  }, [user, isEmailVerified]);
+  }, [authenticatedUserId]);
 
   const loadProfile = useCallback(async () => {
     if (!authenticatedUserId) {
@@ -164,14 +194,14 @@ function Workspace() {
   }, [authenticatedUserId]);
 
   useEffect(() => {
-    activeUserIdRef.current = authenticatedUserId;
-
     if (authenticatedUserId) {
       loadClients();
       loadProfile();
     } else {
+      clientsRequestIdRef.current += 1;
       profileRequestIdRef.current += 1;
       setClients([]);
+      setIsClientsLoading(false);
       setSchemaMissing(false);
       setLoadError(null);
       setProfessionalProfile(null);
@@ -187,9 +217,27 @@ function Workspace() {
     return analyzeClientsForRecall(clients);
   }, [clients]);
 
-  const handleCreateClient = async (input: ClientInput) => {
-    if (!user) return;
-    const created = await supabaseDataService.createClient(user.id, input);
+  const isProfileComplete = useMemo(() => {
+    if (!professionalProfile) return false;
+    return Boolean(
+      professionalProfile.businessName.trim() &&
+        professionalProfile.firstName.trim() &&
+        professionalProfile.lastName.trim() &&
+        professionalProfile.replyToEmail?.trim()
+    );
+  }, [professionalProfile]);
+
+  const handleCreateClient = async (input: ClientCreateInput) => {
+    if (!authenticatedUserId) {
+      throw new Error('Sessione non valida. Effettua nuovamente l’accesso.');
+    }
+
+    const targetUserId = authenticatedUserId;
+    const created = await supabaseDataService.createClientWithAppointment(targetUserId, input);
+    if (activeUserIdRef.current !== targetUserId) {
+      return;
+    }
+
     setClients((prev) =>
       [...prev, created].sort((a, b) =>
         `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)
@@ -198,9 +246,17 @@ function Workspace() {
     showToast('Cliente aggiunto', `${created.firstName} ${created.lastName} salvato.`);
   };
 
-  const handleUpdateClient = async (clientId: string, input: ClientInput) => {
-    if (!user) return;
-    const updated = await supabaseDataService.updateClient(user.id, clientId, input);
+  const handleUpdateClient = async (clientId: string, input: ClientDetailsInput) => {
+    if (!authenticatedUserId) {
+      throw new Error('Sessione non valida. Effettua nuovamente l’accesso.');
+    }
+
+    const targetUserId = authenticatedUserId;
+    const updated = await supabaseDataService.updateClientDetails(targetUserId, clientId, input);
+    if (activeUserIdRef.current !== targetUserId) {
+      return;
+    }
+
     setClients((prev) =>
       prev
         .map((c) => (c.id === clientId ? updated : c))
@@ -212,11 +268,67 @@ function Workspace() {
   };
 
   const handleDeleteClient = async (clientId: string) => {
-    if (!user) return;
-    await supabaseDataService.deleteClient(user.id, clientId);
+    if (!authenticatedUserId) {
+      throw new Error('Sessione non valida. Effettua nuovamente l’accesso.');
+    }
+
+    const targetUserId = authenticatedUserId;
+    await supabaseDataService.deleteClient(targetUserId, clientId);
+    if (activeUserIdRef.current !== targetUserId) {
+      return;
+    }
+
     setClients((prev) => prev.filter((c) => c.id !== clientId));
     showToast('Cliente eliminato');
   };
+
+  const handleRefreshClient = useCallback(
+    async (clientId: string) => {
+      if (!authenticatedUserId) {
+        throw new Error('Sessione non valida. Effettua nuovamente l’accesso.');
+      }
+
+      const targetUserId = authenticatedUserId;
+      const requestVersion = clientsRequestIdRef.current;
+
+      try {
+        const refreshed = await supabaseDataService.getClientById(targetUserId, clientId);
+        if (
+          activeUserIdRef.current !== targetUserId ||
+          clientsRequestIdRef.current !== requestVersion
+        ) {
+          return;
+        }
+
+        setClients((prev) => {
+          const exists = prev.some((c) => c.id === refreshed.id);
+          const next = exists
+            ? prev.map((c) => (c.id === refreshed.id ? refreshed : c))
+            : [...prev, refreshed];
+          return next.sort((a, b) =>
+            `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)
+          );
+        });
+      } catch (err: unknown) {
+        if (
+          activeUserIdRef.current !== targetUserId ||
+          clientsRequestIdRef.current !== requestVersion
+        ) {
+          return;
+        }
+
+        if (
+          err instanceof Error &&
+          err.message.toLowerCase().includes('cliente non trovato')
+        ) {
+          setClients((prev) => prev.filter((c) => c.id !== clientId));
+        }
+
+        throw err;
+      }
+    },
+    [authenticatedUserId]
+  );
 
   const handleSaveProfile = async (input: ProfessionalProfileInput) => {
     if (!authenticatedUserId) {
@@ -242,10 +354,34 @@ function Workspace() {
     );
   };
 
+  const handleDismissWelcome = async () => {
+    if (!authenticatedUserId) {
+      throw new Error('Sessione non valida. Effettua nuovamente l’accesso.');
+    }
+
+    const targetUserId = authenticatedUserId;
+    const requestId = ++profileRequestIdRef.current;
+
+    const updated = await profileService.dismissWelcome(targetUserId);
+    if (
+      requestId !== profileRequestIdRef.current ||
+      activeUserIdRef.current !== targetUserId
+    ) {
+      return;
+    }
+
+    setProfessionalProfile(updated);
+    setProfileLoadError(null);
+  };
+
   const handleSignOut = async () => {
     activeUserIdRef.current = null;
+    clientsRequestIdRef.current += 1;
     profileRequestIdRef.current += 1;
     setClients([]);
+    setIsClientsLoading(false);
+    setSchemaMissing(false);
+    setLoadError(null);
     setProfessionalProfile(null);
     setProfileLoadError(null);
     setIsProfileLoading(false);
@@ -284,6 +420,13 @@ function Workspace() {
     .join(' ');
   const sidebarUserName = profileFullName || authUserName || undefined;
 
+  const showWelcomeBanner =
+    !isProfileLoading &&
+    !profileLoadError &&
+    currentTab !== 'profile' &&
+    !professionalProfile?.welcomeDismissed &&
+    !isProfileComplete;
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <Sidebar
@@ -307,8 +450,18 @@ function Workspace() {
         />
 
         <main className="flex-1 p-4 sm:p-8">
+          {showWelcomeBanner && (
+            <div className="max-w-5xl mx-auto mb-5">
+              <WelcomeProfileBanner
+                onCompleteProfile={() => setCurrentTab('profile')}
+                onDismiss={handleDismissWelcome}
+              />
+            </div>
+          )}
+
           {currentTab === 'clients' && (
             <ClientsView
+              userId={authenticatedUserId}
               clients={clients}
               isLoading={isClientsLoading}
               schemaMissing={schemaMissing}
@@ -317,6 +470,8 @@ function Workspace() {
               onCreateClient={handleCreateClient}
               onUpdateClient={handleUpdateClient}
               onDeleteClient={handleDeleteClient}
+              onRefreshClient={handleRefreshClient}
+              onShowToast={showToast}
               isCreateModalOpen={isCreateModalOpen}
               setIsCreateModalOpen={setIsCreateModalOpen}
             />
