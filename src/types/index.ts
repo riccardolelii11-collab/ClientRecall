@@ -104,3 +104,41 @@ export interface AppointmentInput {
   service: string;
   notes?: string | null;
 }
+
+export type RecallContactChannel = 'whatsapp' | 'phone' | 'email' | 'other';
+
+export type RecallContactEventType = 'contact' | 'snooze';
+
+export interface RecallContact {
+  id: string;
+  userId: string;
+  clientId: string;
+  eventType: RecallContactEventType;
+  channel: RecallContactChannel | null;
+  contactDate: string | null; // YYYY-MM-DD (valorizzato solo per 'contact')
+  nextReminderDate: string | null; // YYYY-MM-DD (obbligatorio per 'snooze', opzionale per 'contact')
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RecallContactCreateInput {
+  clientId: string;
+  eventType: RecallContactEventType;
+  channel?: RecallContactChannel | null;
+  contactDate?: string | null;
+  nextReminderDate?: string | null;
+  notes?: string | null;
+}
+
+export interface RecallContactUpdateInput {
+  nextReminderDate?: string | null;
+  notes?: string | null;
+}
+
+export interface SuppressedRecallCandidate extends RecallCandidate {
+  suppressionReason: RecallContactEventType;
+  suppressedUntil: string; // YYYY-MM-DD (data di riattivazione in Europe/Rome)
+  lastEvent: RecallContact;
+  isDefaultCooldown: boolean;
+}

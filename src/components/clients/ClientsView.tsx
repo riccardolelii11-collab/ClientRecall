@@ -5,6 +5,9 @@ import {
   ClientCreateInput,
   ClientDetailsInput,
   ClientRecallInsight,
+  RecallContact,
+  RecallContactCreateInput,
+  RecallContactUpdateInput,
 } from '../../types';
 import { formatDateIT } from '../../services/recallEngine';
 import { ClientModal } from './ClientModal';
@@ -23,6 +26,14 @@ interface ClientsViewProps {
   onUpdateClient: (clientId: string, input: ClientDetailsInput) => Promise<void>;
   onDeleteClient: (clientId: string) => Promise<void>;
   onRefreshClient: (clientId: string) => Promise<void>;
+  onCreateRecallContact?: (input: RecallContactCreateInput) => Promise<RecallContact>;
+  onUpdateRecallContact?: (
+    contactId: string,
+    input: RecallContactUpdateInput,
+    currentEvent?: Pick<RecallContact, 'eventType' | 'contactDate' | 'nextReminderDate'>
+  ) => Promise<RecallContact>;
+  onDeleteRecallContact?: (contactId: string) => Promise<void>;
+  onRetryRecallContacts?: () => void;
   onShowToast: (
     title: string,
     message?: string,
@@ -44,6 +55,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   onUpdateClient,
   onDeleteClient,
   onRefreshClient,
+  onCreateRecallContact,
+  onUpdateRecallContact,
+  onDeleteRecallContact,
+  onRetryRecallContacts,
   onShowToast,
   isCreateModalOpen,
   setIsCreateModalOpen,
@@ -375,6 +390,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         userId={userId}
         onClose={() => setHistoryClientId(null)}
         onRefreshClient={onRefreshClient}
+        onCreateRecallContact={onCreateRecallContact}
+        onUpdateRecallContact={onUpdateRecallContact}
+        onDeleteRecallContact={onDeleteRecallContact}
+        onRefreshRecallContacts={onRetryRecallContacts}
         onShowToast={onShowToast}
       />
 

@@ -10,22 +10,53 @@ import {
   Loader2,
   AlertCircle,
   CheckCircle2,
+  CalendarClock,
+  History,
 } from 'lucide-react';
-import { Client, MessageStyle, RecallCandidate } from '../../types';
+import {
+  Client,
+  MessageStyle,
+  RecallCandidate,
+  RecallContact,
+  RecallContactChannel,
+  RecallContactCreateInput,
+  RecallContactEventType,
+  RecallContactUpdateInput,
+  SuppressedRecallCandidate,
+} from '../../types';
 import { buildPersonalizedMessage, formatDateIT } from '../../services/recallEngine';
 import {
   generateEmailIdempotencyKey,
   isValidEmailAddress,
   sendRecallEmail,
 } from '../../services/emailRecallService';
+import {
+  RECALL_CHANNEL_LABELS,
+  getRecallContactReferenceDate,
+} from '../../services/recallContactService';
+import { RecallContactModal } from './RecallContactModal';
+import { ClientHistoryModal } from '../clients/ClientHistoryModal';
 
 interface RecallsViewProps {
+  userId: string | null;
   clients: Client[];
   candidates: RecallCandidate[];
+  suppressedCandidates: SuppressedRecallCandidate[];
   isLoading: boolean;
   isHistoryLoading?: boolean;
   historyLoadError?: string | null;
   onRetryHistory?: () => void;
+  isRecallContactsLoading?: boolean;
+  recallContactsLoadError?: string | null;
+  onRetryRecallContacts?: () => void;
+  onCreateRecallContact: (input: RecallContactCreateInput) => Promise<RecallContact>;
+  onUpdateRecallContact: (
+    contactId: string,
+    input: RecallContactUpdateInput,
+    currentEvent?: Pick<RecallContact, 'eventType' | 'contactDate' | 'nextReminderDate'>
+  ) => Promise<RecallContact>;
+  onDeleteRecallContact: (contactId: string) => Promise<void>;
+  onRefreshClient: (clientId: string) => Promise<void>;
   userName?: string;
   onGoToClients: () => void;
   onShowToast: (title: string, message?: string, type?: 'success' | 'error' | 'info') => void;
@@ -63,16 +94,26 @@ function formatOverdueLabel(overdueDays: number): string {
 }
 
 export const RecallsView: React.FC<RecallsViewProps> = ({
+  userId,
   clients,
   candidates,
+  suppressedCandidates,
   isLoading,
   isHistoryLoading = false,
   historyLoadError = null,
   onRetryHistory,
+  isRecallContactsLoading = false,
+  recallContactsLoadError = null,
+  onRetryRecallContacts,
+  onCreateRecallContact,
+  onUpdateRecallContact,
+  onDeleteRecallContact,
+  onRefreshClient,
   userName,
   onGoToClients,
   onShowToast,
 }) => {
+  const [activeListTab, setActiveListTab] = useState<'active' | 'suppressed'>('active');
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [messageStyle, setMessageStyle] = useState<MessageStyle>('cordiale');
   const [messageText, setMessageText] = useState('');
@@ -89,11 +130,60 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
     toEmail: string;
   } | null>(null);
 
+  const [contactModalState, setContactModalState] = useState<{
+    isOpen: boolean;
+    mode: RecallContactEventType;
+    client: Client | null;
+    initialChannel: RecallContactChannel;
+  }>({
+    isOpen: false,
+    mode: 'contact',
+    client: null,
+    initialChannel: 'whatsapp',
+  });
+  const [historyClientId, setHistoryClientId] = useState<string | null>(null);
+
   const sendingLockRef = useRef(false);
   const idempotencyKeyRef = useRef<string>(generateEmailIdempotencyKey());
 
   const selectedCandidate =
     candidates.find((c) => c.client.id === selectedClientId) || null;
+  const historyClient = historyClientId
+    ? clients.find((c) => c.id === historyClientId) || null
+    : null;
+
+  useEffect(() => {
+    setHistoryClientId(null);
+    setContactModalState((prev) => ({ ...prev, isOpen: false, client: null }));
+    setSelectedClientId(null);
+  }, [userId]);
+
+  useEffect(() => {
+    if (historyClientId && !clients.some((c) => c.id === historyClientId)) {
+      setHistoryClientId(null);
+    }
+  }, [clients, historyClientId]);
+
+  const openContactModal = (
+    client: Client,
+    mode: RecallContactEventType,
+    initialChannel: RecallContactChannel = 'whatsapp'
+  ) => {
+    if (isSending) return;
+    setContactModalState({
+      isOpen: true,
+      mode,
+      client,
+      initialChannel,
+    });
+  };
+
+  const handleSubmitRecallContact = async (input: RecallContactCreateInput) => {
+    await onCreateRecallContact(input);
+    if (selectedClientId === input.clientId) {
+      setSelectedClientId(null);
+    }
+  };
 
   // Reset completo dei dati di invio ogni volta che cambia il cliente selezionato
   useEffect(() => {
@@ -299,10 +389,41 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
           type="button"
           onClick={handleCloseComposer}
           disabled={isSending}
-          className="p-1.5 text-slate-400 hover:text-slate-700 disabled:opacity-40 rounded-lg"
+          className="p-1.5 text-slate-400 hover:text-slate-700 disabled:opacity-40 rounded-lg cursor-pointer disabled:cursor-not-allowed"
           aria-label="Chiudi pannello messaggio"
         >
           <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Azioni rapide tracking manuale */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={isSending}
+          onClick={() => openContactModal(selectedCandidate.client, 'contact', 'whatsapp')}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100/70 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+        >
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          <span>Registra ricontatto</span>
+        </button>
+        <button
+          type="button"
+          disabled={isSending}
+          onClick={() => openContactModal(selectedCandidate.client, 'snooze')}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+        >
+          <CalendarClock className="w-3.5 h-3.5" />
+          <span>Rimanda</span>
+        </button>
+        <button
+          type="button"
+          disabled={isSending}
+          onClick={() => setHistoryClientId(selectedCandidate.client.id)}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+        >
+          <History className="w-3.5 h-3.5" />
+          <span>Storico</span>
         </button>
       </div>
 
@@ -463,6 +584,16 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
                 ID richiesta Resend: {lastSendSuccess.emailId}
               </p>
             )}
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => openContactModal(selectedCandidate.client, 'contact', 'email')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 bg-white border border-emerald-300 hover:bg-emerald-100/60 rounded-md transition-colors cursor-pointer"
+              >
+                <CheckCircle2 className="w-3 h-3" />
+                <span>Registra contatto email nello storico</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -512,17 +643,74 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
 
   return (
     <div className="max-w-5xl mx-auto space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-sm text-slate-600">
-          Clienti che hanno superato la data prevista di ritorno (calcolata sulla media storica se
-          presenti almeno 3 visite distinte, altrimenti sulla frequenza abituale).
+          Clienti che hanno superato la data prevista di ritorno (media storica con almeno 3 visite
+          distinte, altrimenti frequenza abituale).
         </p>
-        {!isLoading && candidates.length > 0 && (
-          <p className="text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
-            {candidates.length} {candidates.length === 1 ? 'cliente' : 'clienti'} da ricontattare
-          </p>
-        )}
       </div>
+
+      {/* Sub-navigation: Attivi vs Contattati / rimandati */}
+      {!isLoading && clients.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-fit">
+          <button
+            type="button"
+            onClick={() => setActiveListTab('active')}
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+              activeListTab === 'active'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Da ricontattare{' '}
+            <span className="ml-1 font-mono tabular-nums text-slate-500">
+              ({candidates.length})
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveListTab('suppressed');
+              if (!isSending) setSelectedClientId(null);
+            }}
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+              activeListTab === 'suppressed'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Contattati o rimandati{' '}
+            <span className="ml-1 font-mono tabular-nums text-slate-500">
+              ({suppressedCandidates.length})
+            </span>
+          </button>
+        </div>
+      )}
+
+      {recallContactsLoadError && (
+        <div
+          role="alert"
+          className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <span>
+              Storico ricontatti non disponibile temporaneamente ({recallContactsLoadError}). Tutti i
+              clienti in ritardo restano comunque visibili in questa lista.
+            </span>
+          </div>
+          {onRetryRecallContacts && (
+            <button
+              type="button"
+              disabled={isRecallContactsLoading}
+              onClick={onRetryRecallContacts}
+              className="px-3 py-1.5 text-xs font-semibold text-amber-900 bg-white border border-amber-300 rounded-lg hover:bg-amber-100/60 disabled:opacity-60 whitespace-nowrap self-start sm:self-auto cursor-pointer disabled:cursor-not-allowed"
+            >
+              {isRecallContactsLoading ? 'Aggiornamento...' : 'Riprova'}
+            </button>
+          )}
+        </div>
+      )}
 
       {historyLoadError && (
         <div
@@ -549,12 +737,16 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
         </div>
       )}
 
-      {!historyLoadError && isHistoryLoading && !isLoading && clients.length > 0 && (
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
-          <span>Aggiornamento storico appuntamenti per il calcolo delle medie di ritorno...</span>
-        </div>
-      )}
+      {!historyLoadError &&
+        !recallContactsLoadError &&
+        (isHistoryLoading || isRecallContactsLoading) &&
+        !isLoading &&
+        clients.length > 0 && (
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
+            <span>Aggiornamento storico appuntamenti e ricontatti...</span>
+          </div>
+        )}
 
       {isLoading ? (
         <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
@@ -585,14 +777,132 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
             </button>
           </div>
         </div>
+      ) : activeListTab === 'suppressed' ? (
+        suppressedCandidates.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-2">
+            <h2 className="text-base font-semibold text-slate-900">
+              Nessun cliente rimandato o in pausa
+            </h2>
+            <p className="text-sm text-slate-500 max-w-md mx-auto">
+              I clienti contattati o con promemoria rimandato compaiono qui fino alla data di
+              riattivazione.
+            </p>
+          </div>
+        ) : (
+          <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
+            {suppressedCandidates.map((item) => {
+              const {
+                client,
+                lastEvent,
+                suppressedUntil,
+                suppressionReason,
+                isDefaultCooldown,
+                overdueDays,
+              } = item;
+              const eventDate = getRecallContactReferenceDate(lastEvent);
+              const isContact = suppressionReason === 'contact';
+              const channelLabel = lastEvent.channel
+                ? RECALL_CHANNEL_LABELS[lastEvent.channel]
+                : null;
+
+              return (
+                <div
+                  key={client.id}
+                  className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
+                >
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        {client.firstName} {client.lastName}
+                      </h3>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border ${
+                          isContact
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-slate-100 border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {isContact ? (
+                          <CheckCircle2 className="w-3 h-3 shrink-0" />
+                        ) : (
+                          <CalendarClock className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>
+                          {isContact
+                            ? channelLabel
+                              ? `Contattato · ${channelLabel}`
+                              : 'Contattato'
+                            : 'Rimandato'}
+                        </span>
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 font-mono tabular-nums">
+                      {eventDate && (
+                        <>
+                          <span>
+                            {isContact ? 'Contatto:' : 'Impostato:'} {formatDateIT(eventDate)}
+                          </span>
+                          <span aria-hidden="true" className="text-slate-300">
+                            ·
+                          </span>
+                        </>
+                      )}
+                      <span className="font-semibold text-slate-800">
+                        Ricompare il {formatDateIT(suppressedUntil)}
+                      </span>
+                      {isDefaultCooldown && (
+                        <span className="font-sans text-[11px] text-slate-500">
+                          (pausa 14 gg)
+                        </span>
+                      )}
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
+                      <span className="text-slate-500">{formatOverdueLabel(overdueDays)}</span>
+                    </div>
+
+                    {lastEvent.notes && (
+                      <p className="text-xs text-slate-500 line-clamp-2 break-words">
+                        {lastEvent.notes}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openContactModal(client, 'snooze')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <CalendarClock className="w-3.5 h-3.5" />
+                      <span>Rimanda</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryClientId(client.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      <span>Storico</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
       ) : candidates.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-2">
           <h2 className="text-base font-semibold text-slate-900">
-            Nessun cliente da ricontattare
+            Nessun cliente da ricontattare oggi
           </h2>
           <p className="text-sm text-slate-500 max-w-md mx-auto">
-            Tutti i clienti rientrano nella data prevista di ritorno rispetto all’ultimo
-            appuntamento registrato.
+            {suppressedCandidates.length > 0
+              ? `Non ci sono nuovi richiami attivi: ${suppressedCandidates.length} ${
+                  suppressedCandidates.length === 1 ? 'cliente è' : 'clienti sono'
+                } nella sezione “Contattati o rimandati”.`
+              : 'Tutti i clienti rientrano nella data prevista di ritorno rispetto all’ultimo appuntamento registrato.'}
           </p>
         </div>
       ) : (
@@ -621,7 +931,7 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
               return (
                 <div
                   key={client.id}
-                  className={`p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
+                  className={`p-4 sm:p-5 flex flex-col gap-3 transition-colors ${
                     isSelected ? 'bg-teal-50/40' : 'hover:bg-slate-50/70'
                   }`}
                 >
@@ -672,18 +982,48 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleSelectCandidate(item)}
-                    className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      isSelected
-                        ? 'bg-teal-700 text-white'
-                        : 'bg-white border border-slate-200 text-slate-800 hover:bg-slate-50'
-                    }`}
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Prepara messaggio</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectCandidate(item)}
+                      className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isSelected
+                          ? 'bg-teal-700 text-white'
+                          : 'bg-teal-700 text-white hover:bg-teal-800'
+                      }`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Prepara messaggio</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openContactModal(client, 'contact', 'whatsapp')}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-teal-700" />
+                      <span>Registra ricontatto</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openContactModal(client, 'snooze')}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <CalendarClock className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Rimanda</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setHistoryClientId(client.id)}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      title="Apri storico ricontatti"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      <span>Storico</span>
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -710,6 +1050,32 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
           )}
         </div>
       )}
+
+      {/* Modal: Registra ricontatto / Rimanda */}
+      <RecallContactModal
+        isOpen={contactModalState.isOpen}
+        mode={contactModalState.mode}
+        client={contactModalState.client}
+        initialChannel={contactModalState.initialChannel}
+        onClose={() =>
+          setContactModalState((prev) => ({ ...prev, isOpen: false, client: null }))
+        }
+        onSubmit={handleSubmitRecallContact}
+      />
+
+      {/* Storico completo (scheda Ricontatti) */}
+      <ClientHistoryModal
+        client={historyClient}
+        userId={userId}
+        initialTab="recalls"
+        onClose={() => setHistoryClientId(null)}
+        onRefreshClient={onRefreshClient}
+        onCreateRecallContact={onCreateRecallContact}
+        onUpdateRecallContact={onUpdateRecallContact}
+        onDeleteRecallContact={onDeleteRecallContact}
+        onRefreshRecallContacts={onRetryRecallContacts}
+        onShowToast={onShowToast}
+      />
     </div>
   );
 };

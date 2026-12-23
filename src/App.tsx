@@ -19,6 +19,12 @@ import {
   selectRecallCandidates,
 } from './services/recallEngine';
 import {
+  groupRecallContactsByClientId,
+  partitionRecallCandidatesBySuppression,
+  recallContactService,
+  sortRecallContactsDesc,
+} from './services/recallContactService';
+import {
   Appointment,
   Client,
   ClientCreateInput,
@@ -27,6 +33,9 @@ import {
   NavTab,
   ProfessionalProfile,
   ProfessionalProfileInput,
+  RecallContact,
+  RecallContactCreateInput,
+  RecallContactUpdateInput,
 } from './types';
 
 function Workspace() {
@@ -45,9 +54,12 @@ function Workspace() {
   const [currentTab, setCurrentTab] = useState<NavTab>('clients');
   const [clients, setClients] = useState<Client[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [recallContacts, setRecallContacts] = useState<RecallContact[]>([]);
   const [isClientsLoading, setIsClientsLoading] = useState<boolean>(false);
   const [isAppointmentsLoading, setIsAppointmentsLoading] = useState<boolean>(false);
+  const [isRecallContactsLoading, setIsRecallContactsLoading] = useState<boolean>(false);
   const [appointmentsLoadError, setAppointmentsLoadError] = useState<string | null>(null);
+  const [recallContactsLoadError, setRecallContactsLoadError] = useState<string | null>(null);
   const [schemaMissing, setSchemaMissing] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [professionalProfile, setProfessionalProfile] = useState<ProfessionalProfile | null>(null);
@@ -61,6 +73,7 @@ function Workspace() {
   const activeUserIdRef = useRef<string | null>(null);
   const clientsRequestIdRef = useRef<number>(0);
   const appointmentsRequestIdRef = useRef<number>(0);
+  const recallContactsRequestIdRef = useRef<number>(0);
   const profileRequestIdRef = useRef<number>(0);
 
   const showToast = useCallback(
@@ -204,6 +217,52 @@ function Workspace() {
     }
   }, [authenticatedUserId]);
 
+  const loadRecallContacts = useCallback(async () => {
+    if (!authenticatedUserId) {
+      recallContactsRequestIdRef.current += 1;
+      setRecallContacts([]);
+      setRecallContactsLoadError(null);
+      setIsRecallContactsLoading(false);
+      return;
+    }
+
+    const targetUserId = authenticatedUserId;
+    const requestId = ++recallContactsRequestIdRef.current;
+
+    setIsRecallContactsLoading(true);
+    setRecallContactsLoadError(null);
+
+    try {
+      const rows = await recallContactService.getRecallContactsByUser();
+      if (
+        requestId !== recallContactsRequestIdRef.current ||
+        activeUserIdRef.current !== targetUserId
+      ) {
+        return;
+      }
+      setRecallContacts(rows);
+    } catch (err: unknown) {
+      if (
+        requestId !== recallContactsRequestIdRef.current ||
+        activeUserIdRef.current !== targetUserId
+      ) {
+        return;
+      }
+      setRecallContactsLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Errore nel caricamento dello storico dei ricontatti.'
+      );
+    } finally {
+      if (
+        requestId === recallContactsRequestIdRef.current &&
+        activeUserIdRef.current === targetUserId
+      ) {
+        setIsRecallContactsLoading(false);
+      }
+    }
+  }, [authenticatedUserId]);
+
   const loadProfile = useCallback(async () => {
     if (!authenticatedUserId) {
       profileRequestIdRef.current += 1;
@@ -254,16 +313,21 @@ function Workspace() {
     if (authenticatedUserId) {
       loadClients();
       loadAppointments();
+      loadRecallContacts();
       loadProfile();
     } else {
       clientsRequestIdRef.current += 1;
       appointmentsRequestIdRef.current += 1;
+      recallContactsRequestIdRef.current += 1;
       profileRequestIdRef.current += 1;
       setClients([]);
       setAppointments([]);
+      setRecallContacts([]);
       setIsClientsLoading(false);
       setIsAppointmentsLoading(false);
+      setIsRecallContactsLoading(false);
       setAppointmentsLoadError(null);
+      setRecallContactsLoadError(null);
       setSchemaMissing(false);
       setLoadError(null);
       setProfessionalProfile(null);
@@ -273,7 +337,7 @@ function Workspace() {
       setIsChangeEmailOpen(false);
       setIsCreateModalOpen(false);
     }
-  }, [authenticatedUserId, loadClients, loadAppointments, loadProfile]);
+  }, [authenticatedUserId, loadClients, loadAppointments, loadRecallContacts, loadProfile]);
 
   const appointmentsByClient = useMemo(
     () => groupAppointmentsByClientId(appointments),
@@ -296,6 +360,27 @@ function Workspace() {
   const recallCandidates = useMemo(
     () => selectRecallCandidates(recallInsights),
     [recallInsights]
+  );
+
+  // Fail-open sulla visibilità: in caso di errore caricamento ricontatti non nascondere clienti in ritardo
+  const recallContactsByClient = useMemo(
+    () =>
+      recallContactsLoadError
+        ? new Map<string, RecallContact[]>()
+        : groupRecallContactsByClientId(recallContacts),
+    [recallContacts, recallContactsLoadError]
+  );
+
+  const {
+    activeCandidates: activeRecallCandidates,
+    suppressedCandidates: suppressedRecallCandidates,
+  } = useMemo(
+    () =>
+      partitionRecallCandidatesBySuppression(
+        recallCandidates,
+        recallContactsByClient
+      ),
+    [recallCandidates, recallContactsByClient]
   );
 
   const isProfileComplete = useMemo(() => {
@@ -381,6 +466,7 @@ function Workspace() {
 
     setClients((prev) => prev.filter((c) => c.id !== clientId));
     setAppointments((prev) => prev.filter((a) => a.clientId !== clientId));
+    setRecallContacts((prev) => prev.filter((rc) => rc.clientId !== clientId));
     showToast('Cliente eliminato');
   };
 
@@ -436,6 +522,7 @@ function Workspace() {
             if (appointmentsRequestIdRef.current === appointmentsRequestVersion) {
               setAppointments((prev) => prev.filter((a) => a.clientId !== clientId));
             }
+            setRecallContacts((prev) => prev.filter((rc) => rc.clientId !== clientId));
           }
           throw err;
         }
@@ -449,6 +536,101 @@ function Workspace() {
       }
     },
     [authenticatedUserId]
+  );
+
+  const handleCreateRecallContact = useCallback(
+    async (input: RecallContactCreateInput): Promise<RecallContact> => {
+      if (!authenticatedUserId) {
+        throw new Error('Sessione non valida. Effettua nuovamente l’accesso.');
+      }
+
+      const targetUserId = authenticatedUserId;
+      const requestVersion = recallContactsRequestIdRef.current;
+      const created = await recallContactService.createRecallContact(input);
+
+      if (
+        activeUserIdRef.current === targetUserId &&
+        recallContactsRequestIdRef.current === requestVersion
+      ) {
+        setRecallContacts((prev) =>
+          sortRecallContactsDesc([
+            created,
+            ...prev.filter((rc) => rc.id !== created.id),
+          ])
+        );
+      }
+
+      showToast(
+        created.eventType === 'contact'
+          ? 'Ricontatto registrato'
+          : 'Promemoria rimandato',
+        created.eventType === 'contact'
+          ? created.nextReminderDate
+            ? 'Salvato nello storico e posticipato alla data scelta.'
+            : 'Salvato nello storico: il cliente resterà in pausa per 14 giorni.'
+          : 'Il cliente ricomparirà alla data selezionata se ancora in ritardo.'
+      );
+
+      return created;
+    },
+    [authenticatedUserId, showToast]
+  );
+
+  const handleUpdateRecallContact = useCallback(
+    async (
+      contactId: string,
+      input: RecallContactUpdateInput,
+      currentEvent?: Pick<RecallContact, 'eventType' | 'contactDate' | 'nextReminderDate'>
+    ): Promise<RecallContact> => {
+      if (!authenticatedUserId) {
+        throw new Error('Sessione non valida. Effettua nuovamente l’accesso.');
+      }
+
+      const targetUserId = authenticatedUserId;
+      const requestVersion = recallContactsRequestIdRef.current;
+      const updated = await recallContactService.updateRecallContact(
+        contactId,
+        input,
+        currentEvent
+      );
+
+      if (
+        activeUserIdRef.current === targetUserId &&
+        recallContactsRequestIdRef.current === requestVersion
+      ) {
+        setRecallContacts((prev) =>
+          sortRecallContactsDesc(
+            prev.map((rc) => (rc.id === updated.id ? updated : rc))
+          )
+        );
+      }
+
+      showToast('Ricontatto aggiornato', 'Note e data promemoria salvate.');
+      return updated;
+    },
+    [authenticatedUserId, showToast]
+  );
+
+  const handleDeleteRecallContact = useCallback(
+    async (contactId: string): Promise<void> => {
+      if (!authenticatedUserId) {
+        throw new Error('Sessione non valida. Effettua nuovamente l’accesso.');
+      }
+
+      const targetUserId = authenticatedUserId;
+      const requestVersion = recallContactsRequestIdRef.current;
+      await recallContactService.deleteRecallContact(contactId);
+
+      if (
+        activeUserIdRef.current === targetUserId &&
+        recallContactsRequestIdRef.current === requestVersion
+      ) {
+        setRecallContacts((prev) => prev.filter((rc) => rc.id !== contactId));
+      }
+
+      showToast('Voce eliminata', 'Storico ricontatti aggiornato.');
+    },
+    [authenticatedUserId, showToast]
   );
 
   const handleSaveProfile = async (input: ProfessionalProfileInput) => {
@@ -499,12 +681,16 @@ function Workspace() {
     activeUserIdRef.current = null;
     clientsRequestIdRef.current += 1;
     appointmentsRequestIdRef.current += 1;
+    recallContactsRequestIdRef.current += 1;
     profileRequestIdRef.current += 1;
     setClients([]);
     setAppointments([]);
+    setRecallContacts([]);
     setIsClientsLoading(false);
     setIsAppointmentsLoading(false);
+    setIsRecallContactsLoading(false);
     setAppointmentsLoadError(null);
+    setRecallContactsLoadError(null);
     setSchemaMissing(false);
     setLoadError(null);
     setProfessionalProfile(null);
@@ -557,7 +743,7 @@ function Workspace() {
       <Sidebar
         currentTab={currentTab}
         onSelectTab={setCurrentTab}
-        recallCount={recallCandidates.length}
+        recallCount={activeRecallCandidates.length}
         clientsCount={clients.length}
         userName={sidebarUserName}
         userEmail={user?.email}
@@ -600,6 +786,10 @@ function Workspace() {
               onUpdateClient={handleUpdateClient}
               onDeleteClient={handleDeleteClient}
               onRefreshClient={handleRefreshClient}
+              onCreateRecallContact={handleCreateRecallContact}
+              onUpdateRecallContact={handleUpdateRecallContact}
+              onDeleteRecallContact={handleDeleteRecallContact}
+              onRetryRecallContacts={loadRecallContacts}
               onShowToast={showToast}
               isCreateModalOpen={isCreateModalOpen}
               setIsCreateModalOpen={setIsCreateModalOpen}
@@ -608,12 +798,21 @@ function Workspace() {
 
           {currentTab === 'recalls' && (
             <RecallsView
+              userId={authenticatedUserId}
               clients={clients}
-              candidates={recallCandidates}
+              candidates={activeRecallCandidates}
+              suppressedCandidates={suppressedRecallCandidates}
               isLoading={isClientsLoading}
               isHistoryLoading={isAppointmentsLoading}
               historyLoadError={appointmentsLoadError}
               onRetryHistory={loadAppointments}
+              isRecallContactsLoading={isRecallContactsLoading}
+              recallContactsLoadError={recallContactsLoadError}
+              onRetryRecallContacts={loadRecallContacts}
+              onCreateRecallContact={handleCreateRecallContact}
+              onUpdateRecallContact={handleUpdateRecallContact}
+              onDeleteRecallContact={handleDeleteRecallContact}
+              onRefreshClient={handleRefreshClient}
               userName={authUserName || undefined}
               onGoToClients={() => setCurrentTab('clients')}
               onShowToast={showToast}
