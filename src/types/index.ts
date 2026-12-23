@@ -22,11 +22,24 @@ export interface ClientInput {
   usualFrequencyDays: number;
 }
 
-export interface RecallCandidate {
+export type RecallFrequencySource = 'history' | 'usual';
+
+export interface ClientRecallInsight {
   client: Client;
+  lastAppointmentDate: string; // YYYY-MM-DD (da storico valido o fallback cliente)
+  lastService: string; // servizio dell'ultimo appuntamento valido o fallback cliente
   daysSinceLast: number;
+  effectiveFrequencyDays: number; // media storica (>= 3 date di visita valide) o usualFrequencyDays
+  frequencySource: RecallFrequencySource;
+  validVisitsCount: number; // numero di date di visita valide distinte nello storico
+  expectedReturnDate: string | null; // YYYY-MM-DD
   overdueDays: number;
   isOverdue: boolean;
+}
+
+export interface RecallCandidate extends ClientRecallInsight {
+  expectedReturnDate: string;
+  isOverdue: true;
 }
 
 export type MessageStyle = 'cordiale' | 'breve' | 'diretto';

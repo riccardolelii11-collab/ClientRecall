@@ -23,6 +23,9 @@ interface RecallsViewProps {
   clients: Client[];
   candidates: RecallCandidate[];
   isLoading: boolean;
+  isHistoryLoading?: boolean;
+  historyLoadError?: string | null;
+  onRetryHistory?: () => void;
   userName?: string;
   onGoToClients: () => void;
   onShowToast: (title: string, message?: string, type?: 'success' | 'error' | 'info') => void;
@@ -34,10 +37,10 @@ const STYLE_LABELS: { id: MessageStyle; label: string }[] = [
   { id: 'diretto', label: 'Diretto' },
 ];
 
-function buildDefaultEmailSubject(client: Client): string {
-  const service = client.service.trim();
-  return service
-    ? `Promemoria per il tuo prossimo appuntamento – ${service}`
+function buildDefaultEmailSubject(service: string): string {
+  const cleaned = service.trim();
+  return cleaned
+    ? `Promemoria per il tuo prossimo appuntamento – ${cleaned}`
     : 'Promemoria per il tuo prossimo appuntamento';
 }
 
@@ -46,16 +49,26 @@ function formatTimeIT(isoTimestamp: string): string {
     return new Intl.DateTimeFormat('it-IT', {
       hour: '2-digit',
       minute: '2-digit',
+      timeZone: 'Europe/Rome',
     }).format(new Date(isoTimestamp));
   } catch {
     return '';
   }
 }
 
+function formatOverdueLabel(overdueDays: number): string {
+  return overdueDays === 1
+    ? 'In ritardo di 1 giorno'
+    : `In ritardo di ${overdueDays} gg`;
+}
+
 export const RecallsView: React.FC<RecallsViewProps> = ({
   clients,
   candidates,
   isLoading,
+  isHistoryLoading = false,
+  historyLoadError = null,
+  onRetryHistory,
   userName,
   onGoToClients,
   onShowToast,
@@ -86,7 +99,7 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
   useEffect(() => {
     if (selectedCandidate) {
       setRecipientEmail('');
-      setEmailSubject(buildDefaultEmailSubject(selectedCandidate.client));
+      setEmailSubject(buildDefaultEmailSubject(selectedCandidate.lastService));
       setConsentConfirmed(false);
       setSendError(null);
       setLastSendSuccess(null);
@@ -100,7 +113,7 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
     }
   }, [selectedCandidate?.client.id]);
 
-  // Rigenera la bozza del testo quando cambia il cliente selezionato o il tono
+  // Rigenera la bozza del testo quando cambia il cliente, il tono o i dati dell'ultima visita
   useEffect(() => {
     if (selectedCandidate) {
       setMessageText(
@@ -108,14 +121,22 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
           selectedCandidate.client,
           selectedCandidate.daysSinceLast,
           messageStyle,
-          userName
+          userName,
+          selectedCandidate.lastService
         )
       );
       setIsCopied(false);
       setSendError(null);
       idempotencyKeyRef.current = generateEmailIdempotencyKey();
     }
-  }, [selectedCandidate?.client.id, messageStyle, userName]);
+  }, [
+    selectedCandidate?.client.id,
+    selectedCandidate?.lastAppointmentDate,
+    selectedCandidate?.lastService,
+    selectedCandidate?.daysSinceLast,
+    messageStyle,
+    userName,
+  ]);
 
   const handleSelectCandidate = (candidate: RecallCandidate) => {
     if (isSending) return;
@@ -125,10 +146,11 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
         candidate.client,
         candidate.daysSinceLast,
         messageStyle,
-        userName
+        userName,
+        candidate.lastService
       )
     );
-    setEmailSubject(buildDefaultEmailSubject(candidate.client));
+    setEmailSubject(buildDefaultEmailSubject(candidate.lastService));
     setRecipientEmail('');
     setConsentConfirmed(false);
     setIsCopied(false);
@@ -154,10 +176,11 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
         selectedCandidate.client,
         selectedCandidate.daysSinceLast,
         messageStyle,
-        userName
+        userName,
+        selectedCandidate.lastService
       )
     );
-    setEmailSubject(buildDefaultEmailSubject(selectedCandidate.client));
+    setEmailSubject(buildDefaultEmailSubject(selectedCandidate.lastService));
     setIsCopied(false);
     setSendError(null);
     idempotencyKeyRef.current = generateEmailIdempotencyKey();
@@ -262,7 +285,14 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
             {selectedCandidate.client.firstName} {selectedCandidate.client.lastName}
           </h3>
           <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-            {selectedCandidate.client.phone || 'Nessun telefono'} · {selectedCandidate.client.service}
+            {selectedCandidate.client.phone || 'Nessun telefono'} ·{' '}
+            {selectedCandidate.lastService || 'Servizio non indicato'}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums">
+            Previsto: {formatDateIT(selectedCandidate.expectedReturnDate)} ·{' '}
+            <span className="font-semibold text-amber-700">
+              {formatOverdueLabel(selectedCandidate.overdueDays)}
+            </span>
           </p>
         </div>
         <button
@@ -484,7 +514,8 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
     <div className="max-w-5xl mx-auto space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <p className="text-sm text-slate-600">
-          Clienti che hanno superato la loro frequenza abituale dall’ultimo appuntamento.
+          Clienti che hanno superato la data prevista di ritorno (calcolata sulla media storica se
+          presenti almeno 3 visite distinte, altrimenti sulla frequenza abituale).
         </p>
         {!isLoading && candidates.length > 0 && (
           <p className="text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
@@ -492,6 +523,38 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
           </p>
         )}
       </div>
+
+      {historyLoadError && (
+        <div
+          role="alert"
+          className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <span>
+              Storico appuntamenti non disponibile temporaneamente ({historyLoadError}). Il calcolo
+              sta usando la frequenza abituale di ciascun cliente come riferimento.
+            </span>
+          </div>
+          {onRetryHistory && (
+            <button
+              type="button"
+              disabled={isHistoryLoading}
+              onClick={onRetryHistory}
+              className="px-3 py-1.5 text-xs font-semibold text-amber-900 bg-white border border-amber-300 rounded-lg hover:bg-amber-100/60 disabled:opacity-60 whitespace-nowrap self-start sm:self-auto cursor-pointer disabled:cursor-not-allowed"
+            >
+              {isHistoryLoading ? 'Aggiornamento...' : 'Riprova'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {!historyLoadError && isHistoryLoading && !isLoading && clients.length > 0 && (
+        <div className="flex items-center gap-2 text-xs text-slate-500">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
+          <span>Aggiornamento storico appuntamenti per il calcolo delle medie di ritorno...</span>
+        </div>
+      )}
 
       {isLoading ? (
         <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
@@ -528,7 +591,7 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
             Nessun cliente da ricontattare
           </h2>
           <p className="text-sm text-slate-500 max-w-md mx-auto">
-            Tutti i clienti rientrano nella propria frequenza abituale rispetto all’ultimo
+            Tutti i clienti rientrano nella data prevista di ritorno rispetto all’ultimo
             appuntamento registrato.
           </p>
         </div>
@@ -541,9 +604,19 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
             } bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden`}
           >
             {candidates.map((item) => {
-              const { client, daysSinceLast, overdueDays } = item;
+              const {
+                client,
+                lastAppointmentDate,
+                lastService,
+                daysSinceLast,
+                effectiveFrequencyDays,
+                frequencySource,
+                validVisitsCount,
+                expectedReturnDate,
+                overdueDays,
+              } = item;
               const isSelected = selectedCandidate?.client.id === client.id;
-              const isHighOverdue = overdueDays >= Math.max(14, client.usualFrequencyDays);
+              const isHighOverdue = overdueDays >= Math.max(14, effectiveFrequencyDays);
 
               return (
                 <div
@@ -565,18 +638,26 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
-                      <span>{client.service}</span>
+                      <span>{lastService || 'Servizio non indicato'}</span>
                       <span aria-hidden="true" className="text-slate-300">
                         ·
                       </span>
                       <span className="font-mono tabular-nums">
-                        Ultimo: {formatDateIT(client.lastAppointmentDate)} ({daysSinceLast} gg fa)
+                        Ultimo: {formatDateIT(lastAppointmentDate)} ({daysSinceLast} gg fa)
                       </span>
                       <span aria-hidden="true" className="text-slate-300">
                         ·
                       </span>
                       <span className="font-mono tabular-nums">
-                        Abituale: ogni {client.usualFrequencyDays} gg
+                        {frequencySource === 'history'
+                          ? `Media storico: ogni ${effectiveFrequencyDays} gg (${validVisitsCount} visite)`
+                          : `Abituale: ogni ${effectiveFrequencyDays} gg`}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        Previsto: {formatDateIT(expectedReturnDate)}
                       </span>
                       <span aria-hidden="true" className="text-slate-300">
                         ·
@@ -586,7 +667,7 @@ export const RecallsView: React.FC<RecallsViewProps> = ({
                           isHighOverdue ? 'text-rose-700' : 'text-amber-700'
                         }`}
                       >
-                        +{overdueDays} gg oltre la frequenza
+                        {formatOverdueLabel(overdueDays)}
                       </span>
                     </div>
                   </div>

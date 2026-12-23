@@ -11,12 +11,19 @@ import { ProfileView } from './components/profile/ProfileView';
 import { WelcomeProfileBanner } from './components/profile/WelcomeProfileBanner';
 import { ToastContainer, ToastMessage } from './components/ui/Toast';
 import { supabaseDataService, DatabaseSchemaError } from './services/supabaseDataService';
+import { appointmentService } from './services/appointmentService';
 import { profileService } from './services/profileService';
-import { analyzeClientsForRecall } from './services/recallEngine';
 import {
+  evaluateClientsForRecall,
+  groupAppointmentsByClientId,
+  selectRecallCandidates,
+} from './services/recallEngine';
+import {
+  Appointment,
   Client,
   ClientCreateInput,
   ClientDetailsInput,
+  ClientRecallInsight,
   NavTab,
   ProfessionalProfile,
   ProfessionalProfileInput,
@@ -37,7 +44,10 @@ function Workspace() {
 
   const [currentTab, setCurrentTab] = useState<NavTab>('clients');
   const [clients, setClients] = useState<Client[]>([]);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [isClientsLoading, setIsClientsLoading] = useState<boolean>(false);
+  const [isAppointmentsLoading, setIsAppointmentsLoading] = useState<boolean>(false);
+  const [appointmentsLoadError, setAppointmentsLoadError] = useState<string | null>(null);
   const [schemaMissing, setSchemaMissing] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [professionalProfile, setProfessionalProfile] = useState<ProfessionalProfile | null>(null);
@@ -50,6 +60,7 @@ function Workspace() {
 
   const activeUserIdRef = useRef<string | null>(null);
   const clientsRequestIdRef = useRef<number>(0);
+  const appointmentsRequestIdRef = useRef<number>(0);
   const profileRequestIdRef = useRef<number>(0);
 
   const showToast = useCallback(
@@ -147,6 +158,52 @@ function Workspace() {
     }
   }, [authenticatedUserId]);
 
+  const loadAppointments = useCallback(async () => {
+    if (!authenticatedUserId) {
+      appointmentsRequestIdRef.current += 1;
+      setAppointments([]);
+      setAppointmentsLoadError(null);
+      setIsAppointmentsLoading(false);
+      return;
+    }
+
+    const targetUserId = authenticatedUserId;
+    const requestId = ++appointmentsRequestIdRef.current;
+
+    setIsAppointmentsLoading(true);
+    setAppointmentsLoadError(null);
+
+    try {
+      const rows = await appointmentService.getAppointmentsByUser(targetUserId);
+      if (
+        requestId !== appointmentsRequestIdRef.current ||
+        activeUserIdRef.current !== targetUserId
+      ) {
+        return;
+      }
+      setAppointments(rows);
+    } catch (err: unknown) {
+      if (
+        requestId !== appointmentsRequestIdRef.current ||
+        activeUserIdRef.current !== targetUserId
+      ) {
+        return;
+      }
+      setAppointmentsLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Errore nel caricamento dello storico appuntamenti.'
+      );
+    } finally {
+      if (
+        requestId === appointmentsRequestIdRef.current &&
+        activeUserIdRef.current === targetUserId
+      ) {
+        setIsAppointmentsLoading(false);
+      }
+    }
+  }, [authenticatedUserId]);
+
   const loadProfile = useCallback(async () => {
     if (!authenticatedUserId) {
       profileRequestIdRef.current += 1;
@@ -196,12 +253,17 @@ function Workspace() {
   useEffect(() => {
     if (authenticatedUserId) {
       loadClients();
+      loadAppointments();
       loadProfile();
     } else {
       clientsRequestIdRef.current += 1;
+      appointmentsRequestIdRef.current += 1;
       profileRequestIdRef.current += 1;
       setClients([]);
+      setAppointments([]);
       setIsClientsLoading(false);
+      setIsAppointmentsLoading(false);
+      setAppointmentsLoadError(null);
       setSchemaMissing(false);
       setLoadError(null);
       setProfessionalProfile(null);
@@ -211,11 +273,30 @@ function Workspace() {
       setIsChangeEmailOpen(false);
       setIsCreateModalOpen(false);
     }
-  }, [authenticatedUserId, loadClients, loadProfile]);
+  }, [authenticatedUserId, loadClients, loadAppointments, loadProfile]);
 
-  const recallCandidates = useMemo(() => {
-    return analyzeClientsForRecall(clients);
-  }, [clients]);
+  const appointmentsByClient = useMemo(
+    () => groupAppointmentsByClientId(appointments),
+    [appointments]
+  );
+
+  const recallInsights = useMemo(
+    () => evaluateClientsForRecall(clients, appointmentsByClient),
+    [clients, appointmentsByClient]
+  );
+
+  const recallInsightsByClientId = useMemo(() => {
+    const map = new Map<string, ClientRecallInsight>();
+    for (const insight of recallInsights) {
+      map.set(insight.client.id, insight);
+    }
+    return map;
+  }, [recallInsights]);
+
+  const recallCandidates = useMemo(
+    () => selectRecallCandidates(recallInsights),
+    [recallInsights]
+  );
 
   const isProfileComplete = useMemo(() => {
     if (!professionalProfile) return false;
@@ -233,6 +314,7 @@ function Workspace() {
     }
 
     const targetUserId = authenticatedUserId;
+    const appointmentsRequestVersion = appointmentsRequestIdRef.current;
     const created = await supabaseDataService.createClientWithAppointment(targetUserId, input);
     if (activeUserIdRef.current !== targetUserId) {
       return;
@@ -244,6 +326,25 @@ function Workspace() {
       )
     );
     showToast('Cliente aggiunto', `${created.firstName} ${created.lastName} salvato.`);
+
+    // Sincronizza la prima visita reale appena creata dalla RPC senza bloccare il salvataggio
+    try {
+      const createdAppointments = await appointmentService.getAppointmentsByClient(
+        targetUserId,
+        created.id
+      );
+      if (
+        activeUserIdRef.current === targetUserId &&
+        appointmentsRequestIdRef.current === appointmentsRequestVersion
+      ) {
+        setAppointments((prev) => [
+          ...prev.filter((a) => a.clientId !== created.id),
+          ...createdAppointments,
+        ]);
+      }
+    } catch {
+      // Il cliente è già salvato; lo storico verrà ricaricato al prossimo refresh o apertura cronologia
+    }
   };
 
   const handleUpdateClient = async (clientId: string, input: ClientDetailsInput) => {
@@ -279,6 +380,7 @@ function Workspace() {
     }
 
     setClients((prev) => prev.filter((c) => c.id !== clientId));
+    setAppointments((prev) => prev.filter((a) => a.clientId !== clientId));
     showToast('Cliente eliminato');
   };
 
@@ -290,41 +392,60 @@ function Workspace() {
 
       const targetUserId = authenticatedUserId;
       const requestVersion = clientsRequestIdRef.current;
+      const appointmentsRequestVersion = appointmentsRequestIdRef.current;
 
-      try {
-        const refreshed = await supabaseDataService.getClientById(targetUserId, clientId);
-        if (
-          activeUserIdRef.current !== targetUserId ||
-          clientsRequestIdRef.current !== requestVersion
-        ) {
-          return;
+      const [clientResult, appointmentsResult] = await Promise.allSettled([
+        supabaseDataService.getClientById(targetUserId, clientId),
+        appointmentService.getAppointmentsByClient(targetUserId, clientId),
+      ]);
+
+      if (activeUserIdRef.current !== targetUserId) {
+        return;
+      }
+
+      if (
+        appointmentsResult.status === 'fulfilled' &&
+        appointmentsRequestIdRef.current === appointmentsRequestVersion
+      ) {
+        const refreshedAppointments = appointmentsResult.value;
+        setAppointments((prev) => [
+          ...prev.filter((a) => a.clientId !== clientId),
+          ...refreshedAppointments,
+        ]);
+      }
+
+      if (clientsRequestIdRef.current === requestVersion) {
+        if (clientResult.status === 'fulfilled') {
+          const refreshed = clientResult.value;
+          setClients((prev) => {
+            const exists = prev.some((c) => c.id === refreshed.id);
+            const next = exists
+              ? prev.map((c) => (c.id === refreshed.id ? refreshed : c))
+              : [...prev, refreshed];
+            return next.sort((a, b) =>
+              `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)
+            );
+          });
+        } else {
+          const err = clientResult.reason;
+          if (
+            err instanceof Error &&
+            err.message.toLowerCase().includes('cliente non trovato')
+          ) {
+            setClients((prev) => prev.filter((c) => c.id !== clientId));
+            if (appointmentsRequestIdRef.current === appointmentsRequestVersion) {
+              setAppointments((prev) => prev.filter((a) => a.clientId !== clientId));
+            }
+          }
+          throw err;
         }
+      }
 
-        setClients((prev) => {
-          const exists = prev.some((c) => c.id === refreshed.id);
-          const next = exists
-            ? prev.map((c) => (c.id === refreshed.id ? refreshed : c))
-            : [...prev, refreshed];
-          return next.sort((a, b) =>
-            `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)
-          );
-        });
-      } catch (err: unknown) {
-        if (
-          activeUserIdRef.current !== targetUserId ||
-          clientsRequestIdRef.current !== requestVersion
-        ) {
-          return;
-        }
-
-        if (
-          err instanceof Error &&
-          err.message.toLowerCase().includes('cliente non trovato')
-        ) {
-          setClients((prev) => prev.filter((c) => c.id !== clientId));
-        }
-
-        throw err;
+      if (
+        appointmentsResult.status === 'rejected' &&
+        appointmentsRequestIdRef.current === appointmentsRequestVersion
+      ) {
+        throw appointmentsResult.reason;
       }
     },
     [authenticatedUserId]
@@ -377,9 +498,13 @@ function Workspace() {
   const handleSignOut = async () => {
     activeUserIdRef.current = null;
     clientsRequestIdRef.current += 1;
+    appointmentsRequestIdRef.current += 1;
     profileRequestIdRef.current += 1;
     setClients([]);
+    setAppointments([]);
     setIsClientsLoading(false);
+    setIsAppointmentsLoading(false);
+    setAppointmentsLoadError(null);
     setSchemaMissing(false);
     setLoadError(null);
     setProfessionalProfile(null);
@@ -463,10 +588,14 @@ function Workspace() {
             <ClientsView
               userId={authenticatedUserId}
               clients={clients}
+              recallInsightsByClientId={recallInsightsByClientId}
               isLoading={isClientsLoading}
               schemaMissing={schemaMissing}
               loadError={loadError}
-              onRetryLoad={loadClients}
+              onRetryLoad={() => {
+                loadClients();
+                loadAppointments();
+              }}
               onCreateClient={handleCreateClient}
               onUpdateClient={handleUpdateClient}
               onDeleteClient={handleDeleteClient}
@@ -482,6 +611,9 @@ function Workspace() {
               clients={clients}
               candidates={recallCandidates}
               isLoading={isClientsLoading}
+              isHistoryLoading={isAppointmentsLoading}
+              historyLoadError={appointmentsLoadError}
+              onRetryHistory={loadAppointments}
               userName={authUserName || undefined}
               onGoToClients={() => setCurrentTab('clients')}
               onShowToast={showToast}

@@ -1,8 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Search, Pencil, Trash2, Plus, Database, RefreshCw, History } from 'lucide-react';
-import { Client, ClientCreateInput, ClientDetailsInput } from '../../types';
-import { diffDays, formatDateIT } from '../../services/recallEngine';
-import { getRomeTodayString } from '../../services/appointmentService';
+import {
+  Client,
+  ClientCreateInput,
+  ClientDetailsInput,
+  ClientRecallInsight,
+} from '../../types';
+import { formatDateIT } from '../../services/recallEngine';
 import { ClientModal } from './ClientModal';
 import { ClientHistoryModal } from './ClientHistoryModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
@@ -10,6 +14,7 @@ import { DeleteConfirmModal } from './DeleteConfirmModal';
 interface ClientsViewProps {
   userId: string | null;
   clients: Client[];
+  recallInsightsByClientId: ReadonlyMap<string, ClientRecallInsight>;
   isLoading: boolean;
   schemaMissing: boolean;
   loadError: string | null;
@@ -30,6 +35,7 @@ interface ClientsViewProps {
 export const ClientsView: React.FC<ClientsViewProps> = ({
   userId,
   clients,
+  recallInsightsByClientId,
   isLoading,
   schemaMissing,
   loadError,
@@ -46,8 +52,6 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [deletingClient, setDeletingClient] = useState<Client | null>(null);
   const [historyClientId, setHistoryClientId] = useState<string | null>(null);
-
-  const today = getRomeTodayString();
 
   const historyClient = useMemo(
     () => (historyClientId ? clients.find((c) => c.id === historyClientId) ?? null : null),
@@ -209,8 +213,15 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
                 {filteredClients.map((client) => {
-                  const daysAgo = Math.max(0, diffDays(today, client.lastAppointmentDate));
-                  const isOverdue = daysAgo > client.usualFrequencyDays;
+                  const insight = recallInsightsByClientId.get(client.id);
+                  const lastAppointmentDate =
+                    insight?.lastAppointmentDate || client.lastAppointmentDate;
+                  const lastService = insight?.lastService || client.service;
+                  const daysAgo = insight?.daysSinceLast ?? 0;
+                  const isOverdue = insight?.isOverdue ?? false;
+                  const effectiveFrequency =
+                    insight?.effectiveFrequencyDays ?? client.usualFrequencyDays;
+                  const isFromHistory = insight?.frequencySource === 'history';
 
                   return (
                     <tr key={client.id} className="hover:bg-slate-50/70 transition-colors">
@@ -220,10 +231,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       <td className="py-3.5 px-4 text-slate-600 font-mono tabular-nums text-xs whitespace-nowrap">
                         {client.phone || '—'}
                       </td>
-                      <td className="py-3.5 px-4 text-slate-700">{client.service}</td>
+                      <td className="py-3.5 px-4 text-slate-700">{lastService}</td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <div className="text-slate-900 font-mono tabular-nums text-xs">
-                          {formatDateIT(client.lastAppointmentDate)}
+                          {formatDateIT(lastAppointmentDate)}
                         </div>
                         <div
                           className={`text-xs font-mono tabular-nums ${
@@ -234,7 +245,12 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                         </div>
                       </td>
                       <td className="py-3.5 px-4 text-slate-600 font-mono tabular-nums text-xs whitespace-nowrap">
-                        Ogni {client.usualFrequencyDays} gg
+                        <div>Ogni {effectiveFrequency} gg</div>
+                        {isFromHistory && (
+                          <div className="text-[11px] font-sans text-teal-700">
+                            Media storico
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1">
@@ -277,8 +293,15 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
           {/* Mobile Card List */}
           <div className="md:hidden divide-y divide-slate-200">
             {filteredClients.map((client) => {
-              const daysAgo = Math.max(0, diffDays(today, client.lastAppointmentDate));
-              const isOverdue = daysAgo > client.usualFrequencyDays;
+              const insight = recallInsightsByClientId.get(client.id);
+              const lastAppointmentDate =
+                insight?.lastAppointmentDate || client.lastAppointmentDate;
+              const lastService = insight?.lastService || client.service;
+              const daysAgo = insight?.daysSinceLast ?? 0;
+              const isOverdue = insight?.isOverdue ?? false;
+              const effectiveFrequency =
+                insight?.effectiveFrequencyDays ?? client.usualFrequencyDays;
+              const isFromHistory = insight?.frequencySource === 'history';
 
               return (
                 <div key={client.id} className="p-4 space-y-2.5">
@@ -287,7 +310,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       <p className="text-sm font-semibold text-slate-900">
                         {client.firstName} {client.lastName}
                       </p>
-                      <p className="text-xs text-slate-600 mt-0.5">{client.service}</p>
+                      <p className="text-xs text-slate-600 mt-0.5">{lastService}</p>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
@@ -321,10 +344,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 font-mono tabular-nums">
                     <span>{client.phone || 'Nessun telefono'}</span>
                     <span aria-hidden="true">·</span>
-                    <span>Ultimo: {formatDateIT(client.lastAppointmentDate)}</span>
+                    <span>Ultimo: {formatDateIT(lastAppointmentDate)}</span>
                     <span aria-hidden="true">·</span>
                     <span className={isOverdue ? 'text-amber-700 font-medium' : ''}>
-                      {daysAgo} gg fa (ogni {client.usualFrequencyDays} gg)
+                      {daysAgo} gg fa ({isFromHistory ? 'media' : 'ogni'} {effectiveFrequency} gg)
                     </span>
                   </div>
                 </div>

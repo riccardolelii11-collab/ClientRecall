@@ -2,7 +2,8 @@ import { Appointment, AppointmentInput, AppointmentSource } from '../types';
 import { getSupabase } from './supabaseClient';
 
 const DATE_ISO_REGEX = /^\d{4}-\d{2}-\d{2}$/;
-const MIN_APPOINTMENT_DATE = '1900-01-01';
+export const MIN_APPOINTMENT_DATE = '1900-01-01';
+const APPOINTMENTS_PAGE_SIZE = 1000;
 const MAX_SERVICE_LENGTH = 200;
 const MAX_NOTES_LENGTH = 2000;
 const DEADLOCK_RETRY_BASE_MS = 150;
@@ -96,7 +97,7 @@ function cleanRequiredId(value: string, label: string): string {
   return cleaned;
 }
 
-function isValidCalendarDate(dateStr: string): boolean {
+export function isValidCalendarDate(dateStr: string): boolean {
   if (!DATE_ISO_REGEX.test(dateStr)) {
     return false;
   }
@@ -283,6 +284,47 @@ function formatAppointmentError(
 }
 
 export const appointmentService = {
+  async getAppointmentsByUser(userId: string): Promise<Appointment[]> {
+    const cleanUserId = cleanRequiredId(userId, 'Identificativo utente');
+
+    const supabase = getSupabase();
+    if (!supabase) {
+      throw new AppointmentServiceError('Client Supabase non inizializzato.');
+    }
+
+    const allRows: AppointmentRow[] = [];
+    let from = 0;
+
+    while (true) {
+      const to = from + APPOINTMENTS_PAGE_SIZE - 1;
+      const { data, error } = await supabase
+        .from('appointments')
+        .select(APPOINTMENT_SELECT_COLUMNS)
+        .eq('user_id', cleanUserId)
+        .order('appointment_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to);
+
+      if (error) {
+        throw formatAppointmentError(
+          error,
+          'Impossibile recuperare lo storico degli appuntamenti.'
+        );
+      }
+
+      const batch = (data as AppointmentRow[] | null) ?? [];
+      allRows.push(...batch);
+
+      if (batch.length < APPOINTMENTS_PAGE_SIZE) {
+        break;
+      }
+      from += APPOINTMENTS_PAGE_SIZE;
+    }
+
+    return allRows.map(mapRowToAppointment);
+  },
+
   async getAppointmentsByClient(userId: string, clientId: string): Promise<Appointment[]> {
     const cleanUserId = cleanRequiredId(userId, 'Identificativo utente');
     const cleanClientId = cleanRequiredId(clientId, 'Identificativo cliente');
