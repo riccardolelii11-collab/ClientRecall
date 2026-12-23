@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Search, Pencil, Trash2, Plus, Database, RefreshCw, History } from 'lucide-react';
+import { Search, Pencil, Trash2, Plus, Database, RefreshCw, History, Upload } from 'lucide-react';
 import {
+  Appointment,
   Client,
   ClientCreateInput,
   ClientDetailsInput,
@@ -9,14 +10,17 @@ import {
   RecallContactCreateInput,
   RecallContactUpdateInput,
 } from '../../types';
+import { ImportExecutionSummary } from '../../types/import';
 import { formatDateIT } from '../../services/recallEngine';
 import { ClientModal } from './ClientModal';
 import { ClientHistoryModal } from './ClientHistoryModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
+import { ClientImportModal } from './import/ClientImportModal';
 
 interface ClientsViewProps {
   userId: string | null;
   clients: Client[];
+  appointments: Appointment[];
   recallInsightsByClientId: ReadonlyMap<string, ClientRecallInsight>;
   isLoading: boolean;
   schemaMissing: boolean;
@@ -26,6 +30,9 @@ interface ClientsViewProps {
   onUpdateClient: (clientId: string, input: ClientDetailsInput) => Promise<void>;
   onDeleteClient: (clientId: string) => Promise<void>;
   onRefreshClient: (clientId: string) => Promise<void>;
+  isActiveUserStillValid: (expectedUserId: string) => boolean;
+  onRefreshArchiveSnapshot: () => Promise<{ clients: Client[]; appointments: Appointment[] }>;
+  onImportFinished: (summary: ImportExecutionSummary) => Promise<void>;
   onCreateRecallContact?: (input: RecallContactCreateInput) => Promise<RecallContact>;
   onUpdateRecallContact?: (
     contactId: string,
@@ -46,6 +53,7 @@ interface ClientsViewProps {
 export const ClientsView: React.FC<ClientsViewProps> = ({
   userId,
   clients,
+  appointments,
   recallInsightsByClientId,
   isLoading,
   schemaMissing,
@@ -55,6 +63,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   onUpdateClient,
   onDeleteClient,
   onRefreshClient,
+  isActiveUserStillValid,
+  onRefreshArchiveSnapshot,
+  onImportFinished,
   onCreateRecallContact,
   onUpdateRecallContact,
   onDeleteRecallContact,
@@ -67,6 +78,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [deletingClient, setDeletingClient] = useState<Client | null>(null);
   const [historyClientId, setHistoryClientId] = useState<string | null>(null);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   const historyClient = useMemo(
     () => (historyClientId ? clients.find((c) => c.id === historyClientId) ?? null : null),
@@ -75,6 +87,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
   useEffect(() => {
     setHistoryClientId(null);
+    setIsImportModalOpen(false);
   }, [userId]);
 
   useEffect(() => {
@@ -147,9 +160,20 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
           />
         </div>
 
-        <p className="text-xs text-slate-500 font-mono tabular-nums">
-          {filteredClients.length} {filteredClients.length === 1 ? 'cliente' : 'clienti'}
-        </p>
+        <div className="flex items-center justify-between sm:justify-end gap-3">
+          <p className="text-xs text-slate-500 font-mono tabular-nums">
+            {filteredClients.length} {filteredClients.length === 1 ? 'cliente' : 'clienti'}
+          </p>
+          <button
+            type="button"
+            onClick={() => setIsImportModalOpen(true)}
+            disabled={!userId}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Importa file</span>
+          </button>
+        </div>
       </div>
 
       {loadError && (
@@ -186,7 +210,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             Aggiungi il primo cliente inserendo nome, cognome, telefono, frequenza abituale e i
             dettagli della prima visita.
           </p>
-          <div className="pt-2">
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
               onClick={() => setIsCreateModalOpen(true)}
@@ -194,6 +218,15 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             >
               <Plus className="w-4 h-4" />
               <span>Aggiungi il primo cliente</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsImportModalOpen(true)}
+              disabled={!userId}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors cursor-pointer disabled:cursor-not-allowed"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Importa da file</span>
             </button>
           </div>
         </div>
@@ -402,6 +435,18 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         client={deletingClient}
         onClose={() => setDeletingClient(null)}
         onConfirm={handleConfirmDelete}
+      />
+
+      {/* CSV / Excel Import Wizard Modal */}
+      <ClientImportModal
+        isOpen={isImportModalOpen}
+        userId={userId}
+        clients={clients}
+        appointments={appointments}
+        isActiveUserStillValid={isActiveUserStillValid}
+        onRefreshArchiveSnapshot={onRefreshArchiveSnapshot}
+        onImportFinished={onImportFinished}
+        onClose={() => setIsImportModalOpen(false)}
       />
     </div>
   );

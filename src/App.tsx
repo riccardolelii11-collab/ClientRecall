@@ -37,6 +37,7 @@ import {
   RecallContactCreateInput,
   RecallContactUpdateInput,
 } from './types';
+import { ImportExecutionSummary } from './types/import';
 
 function Workspace() {
   const {
@@ -538,6 +539,95 @@ function Workspace() {
     [authenticatedUserId]
   );
 
+  const isActiveUserStillValid = useCallback(
+    (expectedUserId: string) => activeUserIdRef.current === expectedUserId,
+    []
+  );
+
+  const handleRefreshArchiveSnapshot = useCallback(async (): Promise<{
+    clients: Client[];
+    appointments: Appointment[];
+  }> => {
+    if (!authenticatedUserId) {
+      throw new Error('Sessione non valida. Effettua nuovamente l’accesso.');
+    }
+
+    const targetUserId = authenticatedUserId;
+    const clientsVersion = clientsRequestIdRef.current;
+    const appointmentsVersion = appointmentsRequestIdRef.current;
+
+    const [freshClients, freshAppointments] = await Promise.all([
+      supabaseDataService.getClients(targetUserId),
+      appointmentService.getAppointmentsByUser(targetUserId),
+    ]);
+
+    if (activeUserIdRef.current !== targetUserId) {
+      throw new Error('La sessione è cambiata durante l’aggiornamento dell’archivio.');
+    }
+
+    if (clientsRequestIdRef.current === clientsVersion) {
+      setClients(freshClients);
+    }
+    if (appointmentsRequestIdRef.current === appointmentsVersion) {
+      setAppointments(freshAppointments);
+    }
+
+    return {
+      clients: freshClients,
+      appointments: freshAppointments,
+    };
+  }, [authenticatedUserId]);
+
+  const handleImportFinished = useCallback(
+    async (summary: ImportExecutionSummary) => {
+      if (
+        !authenticatedUserId ||
+        activeUserIdRef.current !== authenticatedUserId ||
+        summary.interruptedByAuthChange
+      ) {
+        return;
+      }
+
+      const targetUserId = authenticatedUserId;
+      await Promise.all([loadClients(), loadAppointments()]);
+
+      if (activeUserIdRef.current !== targetUserId) {
+        return;
+      }
+
+      if (summary.status === 'completed') {
+        showToast(
+          'Importazione completata',
+          `${summary.clientsCreated} nuovi clienti e ${summary.appointmentsSavedTotal} appuntamenti registrati.`,
+          'success'
+        );
+      } else if (summary.status === 'completed_with_errors') {
+        showToast(
+          'Importazione completata con errori',
+          `${summary.failedOperationsCount} operazioni fallite${
+            summary.incompleteClients.length > 0
+              ? ` · ${summary.incompleteClients.length} clienti incompleti`
+              : ''
+          }.`,
+          'error'
+        );
+      } else if (summary.status === 'interrupted') {
+        showToast(
+          'Importazione interrotta',
+          `${summary.toResumeOperationsCount} operazioni restano da riprendere.`,
+          'info'
+        );
+      } else {
+        showToast(
+          'Importazione non riuscita',
+          'Nessuna operazione completata. Verifica il riepilogo per i dettagli.',
+          'error'
+        );
+      }
+    },
+    [authenticatedUserId, loadClients, loadAppointments, showToast]
+  );
+
   const handleCreateRecallContact = useCallback(
     async (input: RecallContactCreateInput): Promise<RecallContact> => {
       if (!authenticatedUserId) {
@@ -774,6 +864,7 @@ function Workspace() {
             <ClientsView
               userId={authenticatedUserId}
               clients={clients}
+              appointments={appointments}
               recallInsightsByClientId={recallInsightsByClientId}
               isLoading={isClientsLoading}
               schemaMissing={schemaMissing}
@@ -786,6 +877,9 @@ function Workspace() {
               onUpdateClient={handleUpdateClient}
               onDeleteClient={handleDeleteClient}
               onRefreshClient={handleRefreshClient}
+              isActiveUserStillValid={isActiveUserStillValid}
+              onRefreshArchiveSnapshot={handleRefreshArchiveSnapshot}
+              onImportFinished={handleImportFinished}
               onCreateRecallContact={handleCreateRecallContact}
               onUpdateRecallContact={handleUpdateRecallContact}
               onDeleteRecallContact={handleDeleteRecallContact}
